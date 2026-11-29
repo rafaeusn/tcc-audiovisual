@@ -171,5 +171,6 @@ dunce 1.0.5
 | Origem | Licença | O que veio | Onde está |
 | --- | --- | --- | --- |
 | `preview/` deste repositório (prévia em JS) | Mesmo autor | Pré-análise e diretor portados para Rust | `app/crates/preanalise`, `app/crates/analise` |
+| **SongRec** (<https://github.com/marin-m/SongRec>, de marin-m) | GPL-3.0-or-later | A impressão digital do Shazam (`algorithm.rs`), o formato dela (`signature_format.rs`) e o pedido ao Shazam (`communication.rs`, `http_task.rs`), portados para Rust com nomes em português | `app/crates/reconhecer` (`assinatura.rs`, `formato.rs`, `shazam.rs`) |
 
 Projetos de referência que serão usados nas próximas fases (ver `docs/plano-v2.md`): MixMusic (MIT ou GPL-3), Spotifast (MIT), limusic (GPL-3), Spotifry (GPL-3), SimpMusic (GPL-3), SongRec (GPL-3). Cada trecho copiado entra na tabela acima quando for usado.

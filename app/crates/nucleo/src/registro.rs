@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const TETO_BYTES: u64 = 512 * 1024;
-const NOSSOS: [&str; 7] = ["player", "nucleo", "audio", "analise", "sessao", "visual", "janela"];
+const NOSSOS: [&str; 10] =
+    ["player", "nucleo", "audio", "analise", "sessao", "visual", "janela", "servicos", "tocador", "preanalise"];
 
 struct Registro {
     arquivo: Mutex<Option<File>>,

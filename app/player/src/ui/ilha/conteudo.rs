@@ -187,6 +187,11 @@ impl VistaIlha {
                     texto(pequeno(s)).max_w(px(120.0 * s)).truncate().text_color(cinza()).child(dados.origem.clone()),
                 )
             })
+            // "O que está tocando?": reconhece pelo som (aceso enquanto o Shazam responde).
+            .child(
+                self.botao("ilha-reconhecer", "icones/wave.svg", 28.0 * s, dados.reconhecendo)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.comandar(Comando::Reconhecer, cx))),
+            )
             // A trava: destravada (o cadeado aberto, aceso), a Ilha se arrasta para qualquer borda.
             .child(
                 self.botao("ilha-trava", trava, 28.0 * s, !dados.travada)

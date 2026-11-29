@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Resona: folha de marca</title>
+<style>
+  body { margin: 0; font-family: "Segoe UI", sans-serif; background: #F4F2FB; color: #0E0B1E; }
+  section { padding: 28px 40px; }
+  h2 { font-size: 18px; font-weight: 600; margin: 0 0 14px; }
+  .linha { display: flex; gap: 20px; align-items: stretch; flex-wrap: wrap; }
+  .card { border-radius: 20px; padding: 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  .claro { background: #FFFFFF; }
+  .escuro { background: #0E0B1E; color: #fff; }
+  .violeta { background: #7357F6; }
+  .grande { width: 262px; }
+  .logo img { height: 110px; }
+  .pequenos { flex-direction: row; gap: 14px; align-items: flex-end; }
+  .rot { font-size: 13px; opacity: .7; }
+  .cores { display: flex; gap: 12px; flex-wrap: wrap; }
+  .cor { width: 118px; height: 70px; border-radius: 12px; display: flex; align-items: flex-end; padding: 8px; box-sizing: border-box; font-size: 12px; }
+</style>
+</head>
+<body>
+<section>
+  <h2>A marca</h2>
+  <div class="linha">
+    <div class="card escuro"><img class="grande" src="resona-morcego.svg"></div>
+    <div class="card claro"><img class="grande" src="resona-morcego.svg"></div>
+    <div class="card violeta"><img class="grande" src="resona-morcego-branco.svg"><span class="rot" style="color:#fff">Uma cor só</span></div>
+  </div>
+</section>
+<section>
+  <h2>A logo</h2>
+  <div class="linha">
+    <div class="card escuro logo"><img src="resona-logo-noite.svg"></div>
+    <div class="card claro logo"><img src="resona-logo.svg"></div>
+  </div>
+</section>
+<section>
+  <h2>O ícone do app, do grande ao da barra de tarefas</h2>
+  <div class="linha">
+    <div class="card claro pequenos">
+      <img src="resona-icone.svg" width="128"><img src="resona-icone.svg" width="64"><img src="resona-icone.svg" width="48"><img src="resona-icone.svg" width="32"><img src="resona-icone.svg" width="24"><img src="resona-icone.svg" width="16">
+    </div>
+    <div class="card escuro pequenos" style="background:#2A2440">
+      <img src="resona-icone.svg" width="128"><img src="resona-icone.svg" width="64"><img src="resona-icone.svg" width="48"><img src="resona-icone.svg" width="32"><img src="resona-icone.svg" width="24"><img src="resona-icone.svg" width="16">
+    </div>
+  </div>
+</section>
+<section>
+  <h2>Cores</h2>
+  <div class="cores">
+    <div class="cor" style="background:#FF6EC4;color:#0E0B1E">#FF6EC4 rosa</div>
+    <div class="cor" style="background:#A855F7;color:#fff">#A855F7 violeta</div>
+    <div class="cor" style="background:#3B8CFF;color:#fff">#3B8CFF azul</div>
+    <div class="cor" style="background:#FFC53D;color:#0E0B1E">#FFC53D olho</div>
+    <div class="cor" style="background:#0E0B1E;color:#fff">#0E0B1E noite</div>
+  </div>
+</section>
+<section>
+  <h2>Exploração (a primeira rodada)</h2>
+  <div class="linha">
+    <div class="card claro pequenos">
+      <img src="exploracao/morcego-geometrico.svg" width="90"><img src="exploracao/morcego-equalizador.svg" width="90"><img src="exploracao/r-icone.svg" width="90">
+    </div>
+  </div>
+</section>
+</body>
+</html>

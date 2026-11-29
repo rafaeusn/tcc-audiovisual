@@ -18,7 +18,7 @@ pub use modelo::{
 };
 pub use protocolo::{
     Acao, Apresentacao, Causa, Conta, CorpoDaResposta, CorpoDoPedido, EstadoDoTocador, Fonte, Identidade,
-    MAXIMO_DA_LOGO, Segredo, SituacaoDaConta, SituacaoDaFaixa, SituacaoDoTocador, Tocando, VERSAO_DO_PROTOCOLO,
+    MAXIMO_DA_LOGO, Parte, Segredo, SituacaoDaConta, SituacaoDaFaixa, SituacaoDoTocador, Tocando, VERSAO_DO_PROTOCOLO,
 };
 pub use registro::{Instalado, Manifesto, instalados, instalar, remover, restaurar};
 pub use servidor::{EmSegundoPlano, Servico, servir};

@@ -227,9 +227,10 @@ impl Provedor {
         }
     }
 
-    /// Começa o login; o provedor continua sozinho (pergunte [`Self::conta`] depois).
-    pub fn entrar(&self, prazo: Duration) -> Resultado<()> {
-        match self.pedir(CorpoDoPedido::Entrar, prazo)? {
+    /// Começa o login (com o que a pessoa colou, quando o login é colando); o provedor continua sozinho (pergunte
+    /// [`Self::conta`] depois).
+    pub fn entrar(&self, chave: Option<crate::Segredo>, prazo: Duration) -> Resultado<()> {
+        match self.pedir(CorpoDoPedido::Entrar { chave }, prazo)? {
             CorpoDaResposta::Ok => Ok(()),
             outra => Err(inesperada(&outra)),
         }

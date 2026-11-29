@@ -351,6 +351,12 @@ pub struct Ajustes {
     pub repetir: Repetir,
     /// Analisar as músicas da biblioteca em segundo plano (a de agora e as próximas são analisadas sempre).
     pub analisar_biblioteca: bool,
+    /// O modo preciso: a música que outro app toca é achada num serviço, analisada e alinhada ao som ao vivo.
+    pub escuta_precisa: bool,
+    /// Reconhecer sozinho, pelo som, a música de um app que não diz o que toca (vídeo, jogo, set de DJ).
+    pub reconhecer_sozinho: bool,
+    /// Reconhecer pelo som as músicas do computador sem nome ("Artista desconhecido"), uma de cada vez.
+    pub etiquetar_sozinho: bool,
     /// Módulos visíveis no painel, na ordem em que aparecem.
     pub modulos: Vec<Modulo>,
     pub janela_largura: f32,
@@ -413,6 +419,9 @@ impl Default for Ajustes {
             aleatorio: false,
             repetir: Repetir::Nada,
             analisar_biblioteca: true,
+            escuta_precisa: true,
+            reconhecer_sozinho: true,
+            etiquetar_sozinho: true,
             modulos: vec![Modulo::Ritmo, Modulo::Energia, Modulo::Estrutura, Modulo::Sessao, Modulo::Visual],
             janela_largura: 1440.0,
             janela_altura: 900.0,

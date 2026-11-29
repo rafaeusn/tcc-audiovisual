@@ -52,13 +52,25 @@ impl Fonte {
 
     /// Abre um endereço na internet (a primeira resposta chega antes de voltar; o resto vem em segundo plano).
     pub fn abrir_endereco(endereco: &Endereco, taxa_da_saida: u32) -> Resultado<Self> {
-        let leitor = LeitorHttp::abrir(endereco).map_err(|e| Erro::Rede(e.to_string()))?;
+        Self::abrir_endereco_com(endereco, taxa_da_saida, true)
+    }
+
+    fn abrir_endereco_com(endereco: &Endereco, taxa_da_saida: u32, pressa: bool) -> Resultado<Self> {
+        let leitor = if pressa { LeitorHttp::abrir(endereco) } else { LeitorHttp::abrir_sem_pressa(endereco) };
+        let leitor = leitor.map_err(|e| Erro::Rede(e.to_string()))?;
         let fluxo = MediaSourceStream::new(Box::new(leitor), Default::default());
         let mut dica = Hint::new();
         if let Some(extensao) = endereco.extensao() {
             dica.with_extension(&extensao);
         }
-        Self::de_fluxo(fluxo, &dica, taxa_da_saida)
+        let mut fonte = Self::de_fluxo(fluxo, &dica, taxa_da_saida)?;
+        // O MP4 em pedaços não diz a duração no começo: vale a do provedor (sem ela, pular na barra não funciona).
+        if fonte.duracao_s <= 0.0
+            && let Some(ms) = endereco.duracao_ms.filter(|ms| *ms > 0)
+        {
+            fonte.duracao_s = ms as f64 / 1000.0;
+        }
+        Ok(fonte)
     }
 
     /// Abre um arquivo ou um endereço.
@@ -66,6 +78,15 @@ impl Fonte {
         match origem {
             Origem::Arquivo(caminho) => Self::abrir(caminho, taxa_da_saida),
             Origem::Endereco(e) => Self::abrir_endereco(e, taxa_da_saida),
+        }
+    }
+
+    /// Como [`abrir_origem`](Self::abrir_origem), sem pressa (a pré-análise): um endereço que o tocador também lê vem
+    /// do mesmo download, e o download vai primeiro aonde o tocador está.
+    pub fn abrir_origem_sem_pressa(origem: &Origem, taxa_da_saida: u32) -> Resultado<Self> {
+        match origem {
+            Origem::Arquivo(caminho) => Self::abrir(caminho, taxa_da_saida),
+            Origem::Endereco(e) => Self::abrir_endereco_com(e, taxa_da_saida, false),
         }
     }
 

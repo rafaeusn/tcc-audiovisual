@@ -54,7 +54,7 @@ aberto ficou na parte 3. ✓ funcionou, ✗ não funcionou, — não deu para te
 | ☐ | Ouvir um MP3, um FLAC e um M4A seus, com som, trocando de uma para outra | Som limpo, sem estalo; o crossfade e o equalizador mudam o som |
 | ☐ | Biblioteca › Pastas › adicionar pasta | Abre a janela do Windows para escolher a pasta, e as músicas entram |
 | ☐ | Fechar para a bandeja e clicar com o botão direito no ícone | O menu aparece bonito, e "Mostrar" e "Sair" funcionam |
-| ☐ | Com o Discord de desktop aberto, tocar algo | O cartão no seu perfil mostra a música **com a capa** |
+| ☐ | Com o Discord de desktop aberto e o Player reaberto (release de 26/11, 19:58 ou mais nova), tocar algo | O cartão no seu perfil mostra a música **com a capa**. Antes ela não vinha: a busca no Deezer falhava sem TLS (consertado em 26/11) |
 | ☐ | Se usar, escrever com um IME (japonês, chinês) de verdade | A composição aparece e o texto entra certo |
 | ☐ | Os botões da miniatura com o mouse de verdade | Agem na música da tela |
 | ☐ | Fique de olho: o Soloist caindo no meio de uma música do Spotify | Ela continua pelo YouTube Music do ponto onde estava |

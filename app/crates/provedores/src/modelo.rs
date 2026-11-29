@@ -35,6 +35,9 @@ pub struct Faixa {
     /// O número da faixa no álbum (só nas faixas de um álbum).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub numero: Option<u32>,
+    /// O dia em que saiu (`2026-11-20`): o de um episódio de podcast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
 }
 
 impl Faixa {
@@ -126,6 +129,9 @@ pub struct Playlist {
     pub capa: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantas: Option<u32>,
+    /// Um podcast (o programa): as faixas da página dele são os episódios.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub podcast: bool,
 }
 
 /// Um resultado de busca ou um cartão de prateleira.

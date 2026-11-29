@@ -57,6 +57,9 @@ impl Player {
         let largura = a.topo.w;
         let curto = largura < SITUACAO_INTEIRA;
         let (ponto, frase): (gpui::Hsla, SharedString) = match &self.situacao {
+            _ if self.reconhecendo() => {
+                (c.ativa, if curto { "Reconhecendo" } else { "Reconhecendo a música..." }.into())
+            }
             Situacao::Iniciando => (c.texto_3, "Iniciando o Modo Escuta".into()),
             Situacao::Ouvindo { dispositivo } => {
                 let som = self.retrato.gate > 0.5;
@@ -159,7 +162,12 @@ impl Player {
                     .flex()
                     .items_center()
                     .window_control_area(WindowControlArea::Drag)
-                    .child(situacao),
+                    .child(situacao)
+                    // "O que está tocando?": na área de arrastar, o botão precisa ocultar o arrasto para receber o clique.
+                    .child(
+                        self.botao_icone("reconhecer", "icones/wave.svg", self.reconhecendo(), Comando::Reconhecer, cx)
+                            .occlude(),
+                    ),
             )
             .child(
                 div()

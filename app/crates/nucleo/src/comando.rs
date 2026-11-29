@@ -68,6 +68,8 @@ pub enum Comando {
     LetraTelaCheia,
     /// A letra no painel, ao lado da página.
     AbrirLetra,
+    /// Reconhece pelo som a música que está tocando (o algoritmo do SongRec, pelo Shazam).
+    Reconhecer,
     /// A página anterior (como no navegador).
     Voltar,
     /// A página seguinte, depois de voltar.
@@ -93,7 +95,7 @@ pub enum Comando {
 }
 
 impl Comando {
-    pub const TODOS: [Comando; 60] = [
+    pub const TODOS: [Comando; 61] = [
         Comando::TocarPausar,
         Comando::Proxima,
         Comando::Anterior,
@@ -144,6 +146,7 @@ impl Comando {
         Comando::AbrirFila,
         Comando::LetraTelaCheia,
         Comando::AbrirLetra,
+        Comando::Reconhecer,
         Comando::Voltar,
         Comando::Avancar,
         Comando::ProximoEspaco,
@@ -210,6 +213,7 @@ impl Comando {
             Self::AbrirFila => "pagina.fila",
             Self::LetraTelaCheia => "letra.tela-cheia",
             Self::AbrirLetra => "letra.painel",
+            Self::Reconhecer => "escuta.reconhecer",
             Self::Voltar => "pagina.voltar",
             Self::Avancar => "pagina.avancar",
             Self::ProximoEspaco => "espaco.proximo",
@@ -278,6 +282,7 @@ impl Comando {
             Self::AbrirFila => "Ver a fila de músicas",
             Self::LetraTelaCheia => "Letra em tela cheia",
             Self::AbrirLetra => "Letra no painel",
+            Self::Reconhecer => "O que está tocando? (reconhecer pelo som)",
             Self::Voltar => "Voltar à página anterior",
             Self::Avancar => "Avançar para a página seguinte",
             Self::ProximoEspaco => "Filtrar pelo próximo serviço",
@@ -303,7 +308,8 @@ impl Comando {
             | Self::Silenciar
             | Self::AlternarAleatorio
             | Self::AlternarRepetir
-            | Self::CurtirFaixa => "Player",
+            | Self::CurtirFaixa
+            | Self::Reconhecer => "Player",
             Self::TrocarVisual(_)
             | Self::ProximoVisual
             | Self::AlternarCoresReativas
@@ -375,6 +381,7 @@ impl Comando {
             Self::AbrirFila => &["Q"],
             Self::LetraTelaCheia => &["Y"],
             Self::AbrirLetra => &["U"],
+            Self::Reconhecer => &["O"],
             Self::Voltar => &["Alt", "←"],
             Self::Avancar => &["Alt", "→"],
             Self::ProximoEspaco => &["Ctrl", "Tab"],
@@ -442,6 +449,7 @@ impl Comando {
             ("q", false) => Self::AbrirFila,
             ("y", false) => Self::LetraTelaCheia,
             ("u", false) => Self::AbrirLetra,
+            ("o", false) => Self::Reconhecer,
             ("tab", true) => Self::ProximoEspaco,
             ("l", true) => Self::TrocarLayout,
             ("x", false) => Self::ExpandirVisual,
@@ -533,6 +541,7 @@ mod testes {
             ("=", true),
             ("-", true),
             ("c", false),
+            ("o", false),
         ]
         .into_iter()
         .filter_map(|(t, c)| Comando::do_atalho(t, c))

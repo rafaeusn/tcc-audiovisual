@@ -53,6 +53,8 @@ pub enum Acao {
     Separar,
     /// O Match toca por uma gravação errada: procurar outra.
     OutraGravacao,
+    /// Toca o rádio da faixa ou do artista (parecidas, sem fim).
+    TocarRadio,
     Subir,
     Descer,
     TirarDaFila,
@@ -80,6 +82,8 @@ pub struct Contexto {
     pub toca: bool,
     pub sabe_album: bool,
     pub sabe_artista: bool,
+    /// O serviço do item sabe fazer rádio.
+    pub sabe_radio: bool,
     pub salvo: bool,
     pub fixado: bool,
     /// Os outros serviços em que dá para buscar (serviço e nome).
@@ -139,6 +143,9 @@ pub fn entradas(alvo: &Alvo, cx: &Contexto) -> Vec<Entrada> {
                     v.push(entrada(0, "icones/play-next.svg", "Tocar em seguida", Acao::TocarASeguir));
                     v.push(entrada(0, "icones/queue-add.svg", "Pôr no fim da fila", Acao::PorNaFila));
                 }
+                if cx.sabe_radio {
+                    v.push(entrada(0, "icones/radio.svg", "Tocar rádio", Acao::TocarRadio));
+                }
             }
             if let Some(i) = fila {
                 da_fila(&mut v, *i, cx);
@@ -186,6 +193,9 @@ pub fn entradas(alvo: &Alvo, cx: &Contexto) -> Vec<Entrada> {
                 v.push(entrada(0, "icones/play.svg", "Tocar", Acao::Tocar));
                 v.push(entrada(0, "icones/shuffle.svg", "Tocar em ordem aleatória", Acao::Aleatorio));
                 v.push(entrada(0, "icones/queue-add.svg", "Pôr no fim da fila", Acao::PorNaFila));
+                if cx.sabe_radio && tipo == TipoSalvo::Artista {
+                    v.push(entrada(0, "icones/radio.svg", "Tocar rádio", Acao::TocarRadio));
+                }
             }
             let (icone, rotulo) = match (cx.salvo, tipo) {
                 (true, _) => ("icones/heart-f.svg", "Tirar da biblioteca"),
@@ -379,6 +389,11 @@ mod testes {
         // Sem ids, sem quem toque e sem outro serviço: só o que vale.
         let pouca = Faixa { album_id: None, artistas_ids: vec![], ..faixa() };
         assert_eq!(acoes(&alvo(pouca, vec![], None), &Contexto::default()), [A::PorNaPlaylist, A::Salvar, A::VerFaixa]);
+        // O rádio só com um serviço que sabe, e quando alguém toca.
+        let radio = Contexto { sabe_radio: true, ..tudo() };
+        assert!(acoes(&alvo(faixa(), vec![], None), &radio).contains(&A::TocarRadio));
+        assert!(!acoes(&alvo(faixa(), vec![], None), &tudo()).contains(&A::TocarRadio));
+        assert!(!acoes(&alvo(faixa(), vec![], None), &Contexto { toca: false, ..radio }).contains(&A::TocarRadio));
         // O provedor não abre álbum nem artista.
         let sem = Contexto { sabe_album: false, sabe_artista: false, ..tudo() };
         assert!(!acoes(&alvo(faixa(), vec![], None), &sem).contains(&A::IrAoAlbum));

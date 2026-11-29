@@ -67,20 +67,23 @@ O primeiro pedido é sempre `ola`. O provedor se apresenta e diz o que sabe faze
 | `inicio` | — | `prateleiras` (`prateleiras`: `titulo`, `itens` e, opcional, `tipo`: `atalhos`, `para-voce`, `lancamentos`, `recentes`, `artistas`, `clipes`, `paradas` ou `outras`; em Tudo, as do mesmo tipo de serviços diferentes se juntam, e um tipo desconhecido vale `outras`) |
 | `album`, `artista`, `playlist` | `album`, `artista` ou `playlist` (o id dele) | `itens` (as faixas, ou os álbuns do artista) |
 | `biblioteca` (só com a capacidade `biblioteca`) | — | `itens` (as playlists, os álbuns e os artistas que a conta tem salvos, na ordem do serviço) |
-| `resolver` | `faixa` (o id dela) | `fonte` |
+| `radio` (só com a capacidade `radio`) | `faixa` ou `artista` (o id de um dos dois) | `itens` (faixas parecidas, sem a semente; para tocar sem fim, o Player pede de novo o rádio da última faixa e tira as repetidas) |
+| `resolver` | `faixa` (o id dela) | `fonte` (`url`, `cabecalhos`, `formato` e `duracao_s`; com o áudio em pedaços, um HLS sem cifra, `partes`: a lista de `{url, tamanho}` em ordem, que o Player lê como um arquivo só; numa transmissão ao vivo, `ao_vivo: true`: sem fim, sem pular e sem pré-análise) |
 | `tchau` | — | `ok`, e o provedor sai |
-| `entrar` (só com a capacidade `conta`) | — | `ok` na hora (o navegador abriu; o login continua no provedor) ou `erro` com o motivo |
+| `entrar` (só com a capacidade `conta`) | `chave` (opcional: o que a pessoa colou, quando a `conta` tem `colar`) | `ok` na hora (o navegador abriu, ou o que foi colado valeu; o login continua no provedor) ou `erro` com o motivo |
 | `sair` | — | `ok` (a credencial guardada é apagada) |
 | `tocador` (só com a capacidade `toca-sozinho`) | — | `tocador` (`situacao`: `desligado`, `baixando`, `abrindo`, `pareando`, `pronto` ou `falhou`; `tem_chave`; `nome`, `progresso`, `erro`, `processo`, `tocando`, `versao`, `alternativa` e `adianta` opcionais) |
 | `ligar-tocador` | `chave` (opcional: sem ela, vale a guardada) | `ok` na hora (o resto continua no provedor) ou `erro` |
 | `desligar-tocador` | — | `ok` |
 | `trocar-tocador` | — | `ok` na hora (passa a usar o programa de `alternativa` e liga com ele) ou `erro` |
 | `controlar` | `acao`: `tocar` (com `faixa`), `preparar` (com `faixa`), `pausar`, `continuar`, `ir` (com `segundos`) ou `parar` | `ok` ou `erro` |
-| `conta` | — | `conta` (`situacao`: `fora`, `entrando` ou `dentro`; `nome`, `premium`, `erro` e `navegador` opcionais; `navegador` em `entrando` diz que o navegador está aberto esperando a pessoa) |
+| `conta` | — | `conta` (`situacao`: `fora`, `entrando` ou `dentro`; `nome`, `premium`, `erro` e `navegador` opcionais; `navegador` em `entrando` diz que o navegador está aberto esperando a pessoa; `colar`: entra-se colando, e a tela oferece colar o que foi copiado; `opcional`: o serviço funciona sem a conta, e a tela só convida a entrar na Biblioteca dele) |
 
 O Player abre o provedor na pasta dele e passa em `TCCPLAYER_PROVEDOR_DADOS` uma pasta só dele
 (`<pasta de dados>/provedores-dados/<serviço>`), para guardar cache ou login. Provedores que vêm com o app (hoje,
-o YouTube Music e o Spotify) ficam ao lado do `player.exe` e entram na lista sem instalar.
+o YouTube Music, o Spotify, o SoundCloud, as Rádios e os Podcasts) ficam ao lado do `player.exe` e entram na lista sem
+instalar. Um podcast é uma `playlist` com `podcast: true` (o programa), e as faixas da página dele são os episódios, com
+`data` (o dia em que saíram, `2026-11-20`).
 
 Nenhum campo do pedido se chama `id` além do número do pedido (por isso `resolver` usa `faixa`, e não `id`).
 Qualquer pedido pode ser respondido com `{"id":7,"resposta":"erro","mensagem":"..."}`. Um pedido que o provedor

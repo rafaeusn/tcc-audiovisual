@@ -37,6 +37,8 @@ pub struct AlvoRemoto {
     pub par: Option<String>,
     /// O endereço do áudio, quando o provedor já deu.
     pub endereco: Option<tocador::Endereco>,
+    /// Mais longa do que a pré-análise aceita (um episódio de podcast): não é baixada à toa.
+    pub longa: bool,
 }
 
 /// A chave da análise de uma faixa de provedor no cache e o ISRC dela.
@@ -264,6 +266,15 @@ fn rodar(arquivo: &Path, fila: &Receiver<Pedido>, c: &Compartilhado, mut analisa
                     aguardando.insert(caminho.clone());
                     None
                 }
+                (None, Some(_)) if r.longa => {
+                    falharam.insert(caminho.clone());
+                    None
+                }
+                (None, Some(endereco)) if endereco.ao_vivo => {
+                    // Uma rádio não tem fim: não há o que pré-analisar (o visual segue o ao vivo).
+                    falharam.insert(caminho.clone());
+                    None
+                }
                 (None, Some(endereco)) => {
                     publicar_progresso(Some(faixa.clone()), total_biblioteca);
                     match preanalise::analisar_origem(&tocador::Origem::Endereco(endereco), &c.parar) {
@@ -366,7 +377,12 @@ mod testes {
     fn a_analise_e_da_gravacao_que_toca() {
         let alvo = |par: Option<&str>| Alvo {
             caminho: PathBuf::from("spotify:s1"),
-            remota: Some(AlvoRemoto { isrc: Some("BRXXX2600001".into()), par: par.map(Into::into), endereco: None }),
+            remota: Some(AlvoRemoto {
+                isrc: Some("BRXXX2600001".into()),
+                par: par.map(Into::into),
+                endereco: None,
+                longa: false,
+            }),
         };
         let direto = alvo(None).remota.expect("remota");
         assert_eq!(chave_da_analise("spotify:s1", &direto), ("spotify:s1", Some("BRXXX2600001")));

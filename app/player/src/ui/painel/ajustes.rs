@@ -86,13 +86,49 @@ impl Player {
                 },
             )));
         }
+        // O modo preciso: a música de outro app achada num serviço, analisada e alinhada ao som.
+        let frase_precisa: SharedString = match (aj.escuta_precisa, self.preciso_alinhado()) {
+            (false, _) => "Desligado: com outro app tocando, o visual segue só o som ao vivo.".into(),
+            (true, true) => "Alinhado: a música de agora é conduzida pela análise, como as do computador.".into(),
+            (true, false) => {
+                "Acha num serviço a música que outro app toca, analisa e alinha ao som: o drop e as batidas certos."
+                    .into()
+            }
+        };
+        let pos_precisa = self.anim.seguir(("interruptor-precisa", 0), f32::from(u8::from(aj.escuta_precisa)), 0.2);
+        let precisa = linha_ajuste(&c, "icones/struct.svg", "Modo preciso", frase_precisa).child(
+            interruptor(&c, "aj-precisa", aj.escuta_precisa, pos_precisa).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.mudar_reproducao(|aj| aj.escuta_precisa = !aj.escuta_precisa);
+                    cx.notify();
+                },
+            )),
+        );
+        let pos_sozinho =
+            self.anim.seguir(("interruptor-reconhecer", 0), f32::from(u8::from(aj.reconhecer_sozinho)), 0.2);
+        let frase_sozinho: SharedString = if aj.reconhecer_sozinho {
+            "Com um app que não diz o que toca (vídeo, jogo, set de DJ), reconhece a música pelo som a cada minuto. Só a              impressão digital vai para o Shazam, nunca o som."
+                .into()
+        } else {
+            "Desligado: a música só é reconhecida quando você pede (botão no topo, ou a tecla O).".into()
+        };
+        let sozinho = linha_ajuste(&c, "icones/wave.svg", "Reconhecer sozinho", frase_sozinho).child(
+            interruptor(&c, "aj-reconhecer", aj.reconhecer_sozinho, pos_sozinho).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.mudar_reproducao(|aj| aj.reconhecer_sozinho = !aj.reconhecer_sozinho);
+                    cx.notify();
+                },
+            )),
+        );
         let escuta = bloco_ajuste(&c, false)
             .child(linha_ajuste(&c, "icones/wave.svg", "O que o Modo Escuta ouve", frase_escuta))
             .child(div().pl(px(recuo)).flex().flex_col().gap(px(8.0)).child(fontes).child(
                 medidas::apoio().text_color(c.texto_3).child(
                     "Aparecem aqui os apps que estão com som aberto agora. Comece a tocar no app para ele aparecer.",
                 ),
-            ));
+            ))
+            .child(precisa)
+            .child(sozinho);
 
         // Cores: seguem a música ou usam uma paleta.
         let frase_cores: SharedString = if aj.cores_reativas {

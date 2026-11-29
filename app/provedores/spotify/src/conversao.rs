@@ -9,6 +9,43 @@ pub const SERVICO: &str = "spotify";
 /// O id da "playlist" das Músicas Curtidas (o Spotify não dá um id de playlist a ela).
 pub const CURTIDAS: &str = "curtidas";
 
+/// O que os metadados da sessão dizem de uma faixa (as do rádio, que a estação manda só com o endereço).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Metadados {
+    pub id: String,
+    pub titulo: String,
+    /// (id, nome) de cada artista.
+    pub artistas: Vec<(String, String)>,
+    /// (id, nome) do álbum.
+    pub album: Option<(String, String)>,
+    pub duracao_ms: i32,
+    /// O código da capa (hexadecimal), do tamanho grande quando há.
+    pub capa: Option<String>,
+    pub isrc: Option<String>,
+}
+
+/// A faixa dos metadados. Sem título, não é uma faixa que dê para mostrar.
+pub fn faixa_dos_metadados(m: Metadados) -> Option<Faixa> {
+    if m.id.is_empty() || m.titulo.trim().is_empty() {
+        return None;
+    }
+    let (artistas_ids, artistas): (Vec<String>, Vec<String>) = m.artistas.into_iter().unzip();
+    let (album_id, album) = m.album.map_or((None, None), |(id, nome)| ((!id.is_empty()).then_some(id), Some(nome)));
+    Some(Faixa {
+        servico: SERVICO.into(),
+        id: m.id,
+        isrc: m.isrc.filter(|i| !i.is_empty()),
+        titulo: m.titulo,
+        artistas,
+        artistas_ids,
+        album,
+        album_id,
+        duracao_s: (m.duracao_ms > 0).then(|| f64::from(m.duracao_ms) / 1000.0),
+        capa: m.capa.map(|c| format!("https://i.scdn.co/image/{c}")),
+        ..Faixa::default()
+    })
+}
+
 type Resultado<T> = Result<T, String>;
 
 /// Uma página de uma lista.
@@ -207,6 +244,7 @@ fn playlist_de(v: &Value) -> Option<Playlist> {
         dono: texto(&v["ownerV2"]["data"]["name"]),
         capa: lista(&v["images"], "items").first().and_then(capa),
         quantas: None,
+        podcast: false,
     })
 }
 
@@ -463,6 +501,7 @@ fn curtidas_de(embrulho: &Value) -> Option<Item> {
             dono: None,
             capa: None,
             quantas: v["count"].as_u64().and_then(|n| u32::try_from(n).ok()),
+            podcast: false,
         })
     })
 }
@@ -470,6 +509,34 @@ fn curtidas_de(embrulho: &Value) -> Option<Item> {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic)]
 mod testes {
+
+    #[test]
+    fn faixa_do_radio_pelos_metadados() {
+        let m = Metadados {
+            id: "0DiWol3AO6WpXZgp0goxAV".into(),
+            titulo: "One More Time".into(),
+            artistas: vec![("4tZwfgrHOc3mvqYlEYSvVi".into(), "Daft Punk".into())],
+            album: Some(("2noRn2Aes5aoNVsU6iWThc".into(), "Discovery".into())),
+            duracao_ms: 320_357,
+            capa: Some("ab67616d0000b273".into()),
+            isrc: Some("GBDUW0000053".into()),
+        };
+        let f = faixa_dos_metadados(m.clone()).expect("faixa");
+        assert_eq!(
+            (f.servico.as_str(), f.id.as_str(), f.titulo.as_str()),
+            ("spotify", "0DiWol3AO6WpXZgp0goxAV", "One More Time")
+        );
+        assert_eq!(
+            (f.artistas, f.artistas_ids),
+            (vec!["Daft Punk".to_string()], vec!["4tZwfgrHOc3mvqYlEYSvVi".to_string()])
+        );
+        assert_eq!((f.album.as_deref(), f.album_id.as_deref()), (Some("Discovery"), Some("2noRn2Aes5aoNVsU6iWThc")));
+        assert!(f.duracao_s.is_some_and(|d| (d - 320.357).abs() < 1e-9));
+        assert_eq!(f.capa.as_deref(), Some("https://i.scdn.co/image/ab67616d0000b273"));
+        assert_eq!(f.isrc.as_deref(), Some("GBDUW0000053"));
+        assert_eq!(faixa_dos_metadados(Metadados { titulo: " ".into(), ..m }), None, "sem título não vale");
+    }
+
     use super::*;
     use serde_json::json;
 

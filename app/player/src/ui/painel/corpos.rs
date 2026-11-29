@@ -48,7 +48,7 @@ impl Player {
         }
         let cor = tema::cor_da_energia(&c, r.energia);
         let mut batidas = div().h(px(14.0)).flex().items_center().gap(px(10.0));
-        for i in 0..4 {
+        for i in 0..usize::from(self.tempos_no_compasso) {
             let acesa = i == self.batida;
             let ponto = div().size(px(if acesa { 12.0 } else { 10.0 })).rounded(px(medidas::PILULA)).bg(if acesa {
                 cor
@@ -81,10 +81,7 @@ impl Player {
 
     /// O tom da música local pré-analisada ("Lá menor (8A)"), quando a análise tem confiança.
     pub(crate) fn tom_da_musica(&self) -> Option<SharedString> {
-        if !self.origem_local {
-            return None;
-        }
-        let a = self.local.analise_atual()?;
+        let a = self.analise_em_uso()?;
         let tom = a.tom.as_ref().filter(|t| t.confianca >= 0.15)?;
         Some(format!("{} ({})", tom.nome, tom.camelot).into())
     }
@@ -150,7 +147,7 @@ impl Player {
     /// A estrutura da música local pré-analisada: a música inteira, com o que ainda vai vir.
     pub(super) fn corpo_estrutura_pre(&self, largura: f32, a: &preanalise::Analise) -> (Option<AnyElement>, Div) {
         let c = self.cores();
-        let t = self.local.situacao.posicao_s;
+        let t = self.tempo_da_analise().unwrap_or(0.0);
         let total = a.duracao_s.max(1.0);
         let escala = f64::from(largura) / total;
         let mut barra = div().w_full().h(px(8.0)).flex().gap(px(3.0));
@@ -217,9 +214,7 @@ impl Player {
     }
 
     pub(super) fn corpo_estrutura(&self, largura: f32) -> (Option<AnyElement>, Div) {
-        if self.origem_local
-            && let Some(a) = self.local.analise_atual()
-        {
+        if let Some(a) = self.analise_em_uso() {
             return self.corpo_estrutura_pre(largura, &a);
         }
         let c = self.cores();

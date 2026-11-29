@@ -2,7 +2,8 @@
 //! cada meio segundo. Sem som (modo mudo).
 //!
 //! `cargo run -p tocador --example tocar_endereco -- [--formato m4a] [--agente "..."] <url1> [url2]`
-//! (sem `--formato`, vale `wav`).
+//! (sem `--formato`, vale `wav`). Um `.json` no lugar do endereço é a resposta de um provedor a `resolver` (com as
+//! partes, quando o áudio vem em pedaços).
 
 use std::time::{Duration, Instant};
 use tocador::{Comando, Endereco, Origem, Tocador};
@@ -32,6 +33,25 @@ fn main() {
     };
     let cabecalhos: Vec<(String, String)> = agente.iter().map(|a| ("User-Agent".to_string(), a.clone())).collect();
     let origem = |url: &str| {
+        if url.ends_with(".json")
+            && let Ok(texto) = std::fs::read_to_string(url)
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&texto)
+        {
+            let partes = v["partes"]
+                .as_array()
+                .map(|l| {
+                    l.iter().filter_map(|p| Some((p["url"].as_str()?.to_string(), p["tamanho"].as_u64()?))).collect()
+                })
+                .unwrap_or_default();
+            return Origem::Endereco(Endereco {
+                url: v["url"].as_str().unwrap_or_default().to_string(),
+                cabecalhos: Vec::new(),
+                formato: v["formato"].as_str().map(str::to_string),
+                partes,
+                duracao_ms: v["duracao_s"].as_f64().map(|d| (d * 1000.0) as u64),
+                ao_vivo: v["ao_vivo"].as_bool().unwrap_or(false),
+            });
+        }
         Origem::Endereco(Endereco {
             formato: Some(formato.clone()),
             cabecalhos: cabecalhos.clone(),

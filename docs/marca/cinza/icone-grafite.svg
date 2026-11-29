@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img"><title>Resona: ícone do app</title>
+<rect x="0" y="0" width="1024" height="1024" rx="232" fill="#111113"/><g transform="translate(512 520) scale(1.0437) translate(-532 -438)"><defs>
+<clipPath id="m-asa"><path d="M604 470 C548 362 486 282 420 230 C364 378 304 478 250 560 Q392 520 520 640 L620 610 Z"/><path d="M420 230 C330 300 220 342 120 380 Q272 418 250 560 C304 478 364 378 420 230 Z"/><path d="M420 230 C330 160 240 148 148 164 Q252 282 120 380 C220 342 330 300 420 230 Z"/></clipPath>
+</defs>
+<path d="M676 500 C752 414 836 326 944 246 Q900 332 932 414 Q852 404 832 486 Q768 474 730 566 Z" fill="#4A4A4F" stroke="#4A4A4F" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M604 470 C548 362 486 282 420 230 C364 378 304 478 250 560 Q392 520 520 640 L620 610 Z" fill="#98989D" stroke="#98989D" stroke-width="1.5" stroke-linejoin="round"/>
+<g clip-path="url(#m-asa)"><path d="M420 230 C330 300 220 342 120 380 Q272 418 250 560 C304 478 364 378 420 230 Z" fill="#000000" opacity="0.32" transform="translate(5 12)"/></g>
+<path d="M420 230 C330 300 220 342 120 380 Q272 418 250 560 C304 478 364 378 420 230 Z" fill="#C7C7CC" stroke="#C7C7CC" stroke-width="1.5" stroke-linejoin="round"/>
+<g clip-path="url(#m-asa)"><path d="M420 230 C330 160 240 148 148 164 Q252 282 120 380 C220 342 330 300 420 230 Z" fill="#000000" opacity="0.32" transform="translate(5 12)"/></g>
+<path d="M420 230 C330 160 240 148 148 164 Q252 282 120 380 C220 342 330 300 420 230 Z" fill="#F5F5F7" stroke="#F5F5F7" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M586 468 C662 418 748 468 748 550 C748 640 664 694 572 712 C620 640 614 556 586 468 Z" fill="#DCDCE0" stroke="#DCDCE0" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M652 404 C640 362 632 322 634 288 C670 314 696 344 710 374 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M700 368 C722 334 748 306 778 290 C780 330 772 368 758 400 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M640 434 C640 386 676 358 714 360 C754 362 778 392 794 430 C776 438 770 466 752 482 C714 512 646 494 640 434 Z" fill="#DCDCE0" stroke="#DCDCE0" stroke-width="1.5" stroke-linejoin="round"/>
+<circle cx="730" cy="420" r="10" fill="#111113"/></g>
+</svg>

@@ -50,6 +50,7 @@ pub fn faixa(t: &TrackItem) -> Faixa {
         video: t.track_type != TrackType::Track,
         ouvidas: t.view_count,
         numero: t.track_nr.map(u32::from).filter(|n| *n > 0),
+        data: None,
     }
 }
 
@@ -133,6 +134,8 @@ pub fn detalhe_da_playlist(p: &MusicPlaylist) -> Detalhe {
         dono: dono.clone(),
         capa: capa(&p.thumbnail),
         quantas: total,
+        // A página não diz se é podcast: os episódios dizem.
+        podcast: p.tracks.items.iter().any(|t| t.track_type == TrackType::Episode),
     };
     let parecidas = p.related_playlists.items.iter().map(|x| Item::Playlist(playlist_item(x))).collect();
     Detalhe {
@@ -157,6 +160,7 @@ pub fn playlist_item(p: &MusicPlaylistItem) -> Playlist {
         dono: p.channel.as_ref().map(|c| c.name.clone()),
         capa: capa(&p.thumbnail),
         quantas: p.track_count.and_then(|n| u32::try_from(n).ok()),
+        podcast: p.is_podcast,
     }
 }
 

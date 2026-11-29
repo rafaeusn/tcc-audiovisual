@@ -33,6 +33,7 @@ novos, visual no centro da Estante, artista e álbum com imagem, teclado, tamanh
 | Os layouts Expressivo e Compacto | **Sai do plano**: o tamanho da interface e a Estante cobrem o que eles queriam. Layouts novos voltam como itens da Loja (fase 8) |
 | Downloads offline cifrados (F12) | **Sai do plano**: a regra 2 não deixa salvar faixas de catálogo em arquivo. Fica só o cache que já existe, para tocar sem intervalo e pré-analisar |
 | Tocar o Spotify pelo librespot | **Fora** desde 23/11 (regra 2): o librespot fica só no login e nos dados |
+| Sem perdas (Tidal/Qobuz) e Deezer (fase 3) | **Saem do plano** em 29/11, a pedido do Rafael: nenhuma assinatura paga, e por enquanto o app fica com o Spotify, o YouTube Music, o SoundCloud e, no máximo, o Apple Music (mais Last.fm, Discord e as funções de fora). Os servidores de terceiros que o Spotifry e o Meld usam tocam pela conta Tidal de outra pessoa, o que a regra 2 não deixa; e o áudio do Deezer vem cifrado |
 
 ---
 
@@ -68,7 +69,7 @@ perderam.
 | Mais fontes de letra | v2 3.3 | Spotify (Musixmatch), NetEase, KuGou, QQ, AMLL, Genius (com os significados) | 4 |
 | Canvas do Spotify | F6 | Os vídeos curtos em laço atrás das músicas | 6 |
 | Letras do Spotify | F6 | A letra sincronizada do próprio Spotify | 4 |
-| ISRC | F6 | O código de cada gravação; o Spotify não manda, e o casamento entre serviços é por nota | 2 (o Shazam devolve o ISRC) e 3 (sem perdas casa por ele) |
+| ISRC | F6 | O código de cada gravação; o Spotify não manda, e o casamento entre serviços é por nota | 2 (o Shazam devolve o ISRC) e 3 (o rádio do Spotify traz o ISRC pelos metadados) |
 | Posição ao cair para o Match | F6 | Quando o Soloist falha no meio, a música recomeça do zero pelo YouTube Music | 1 |
 | Duas instâncias do Player na mesma pasta; Soloist e Spotifast abertos juntos | F6 | Casos que podem confundir a captura por processo | 1 |
 | Lista cortada em 2000 sem aviso; lista que falha inteira quando o serviço cai | F6 | Playlists enormes e quedas no meio | 1 |
@@ -131,7 +132,7 @@ partes, como a remodelagem.
 | --- | --- | --- | --- |
 | **1** | **Arrumar a casa** | CI no GitHub (fmt, clippy e testes no Windows); a sessão de conferência (3.4); os consertos pequenos de 3.1 e 3.2 marcados com 1 (rolar até o focado, BPM no silêncio, fotos largas, número da faixa, a posição ao cair para o Match, a página da faixa, o coração que pisca, ids que colidem, renomear playlist, a capa local no Windows, as duas animações da Estante, o esticão do volume) | M |
 | **2** | **Modo Escuta preciso + reconhecer** (a F7 do v2) | Reconhecer pelo som (o algoritmo do SongRec) ou pelo SMTC; achar a gravação num provedor ou no computador; pré-analisar; alinhar a análise com o som ao vivo (realinhar a cada 10 s e quando a posição pula); conduzir o visual pelo modo arquivo; voltar ao ao vivo se a confiança cair. Junto: o botão "o que está tocando?" na Ilha e no topo; etiquetar e pôr capa nas músicas locais sem etiqueta; o ISRC das faixas reconhecidas; compassos que não são 4/4 | G |
-| **3** | **Mais provedores** (a F11 do v2) | Em partes: o cache de pedaços compartilhado (a faixa baixada uma vez); rádio (a aba Parecidas e "Tocar rádio" no menu); SoundCloud; rádios ao vivo (Radio Browser); podcasts (RSS e YouTube Music) com a página de podcast; a conta do YouTube Music; sem perdas (experimental, casando por ISRC); Deezer; a biografia em português | G |
+| **3** | **Mais provedores** (a F11 do v2) | Em partes: o cache de pedaços compartilhado (a faixa baixada uma vez); rádio (a aba Parecidas e "Tocar rádio" no menu); SoundCloud; rádios ao vivo (Radio Browser); podcasts (RSS e YouTube Music) com a página de podcast; a conta do YouTube Music; a biografia em português (o sem perdas e o Deezer saíram em 29/11) | G |
 | **4** | **Letras 3** | Fontes novas (Spotify, NetEase, KuGou, QQ, AMLL, Genius com significados, legendas do YouTube); estilos e bolinha na tela cheia; o cartão para compartilhar; o editor de sincronia | M |
 | **5** | **Som e fila** (a F8 do v2) | Arrastar para reordenar a fila e as playlists; crossfade no compasso; modo DJ (tom e energia); aleatório que espalha artistas; lixeira; repetir trecho A-B; timer de dormir; pular silêncio; velocidade e tom; ReplayGain de álbum e R128; AutoEq e EQ desenhável; a saída de som só do Player | M |
 | **6** | **Visual** | MilkDrop (libprojectM) conduzido pelo nosso diretor; Canvas do Spotify e capas animadas como camada; a letra no visual; o medidor de flashes do modo seguro; o mockup com o Spectral novo | G |

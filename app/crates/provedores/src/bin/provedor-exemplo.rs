@@ -60,7 +60,7 @@ impl Servico for Exemplo {
             servico: "exemplo".into(),
             versao: env!("CARGO_PKG_VERSION").into(),
             protocolo: VERSAO_DO_PROTOCOLO,
-            capacidades: [Capacidade::Busca, Capacidade::Inicio]
+            capacidades: [Capacidade::Busca, Capacidade::Inicio, Capacidade::Artista, Capacidade::Radio]
                 .into_iter()
                 .chain([if tem("--sozinho") { Capacidade::TocaSozinho } else { Capacidade::Audio }])
                 .chain(
@@ -106,6 +106,14 @@ impl Servico for Exemplo {
                     ..Default::default()
                 }],
             },
+            // O artista do exemplo é o nome dele: as faixas do catálogo com esse nome.
+            CorpoDoPedido::Artista { artista } => CorpoDaResposta::itens(
+                self.catalogo.iter().filter(|f| f.artistas.contains(&artista)).cloned().map(Item::Faixa).collect(),
+            ),
+            // O rádio do exemplo: o catálogo inteiro, sem a semente.
+            CorpoDoPedido::Radio { faixa, .. } => CorpoDaResposta::itens(
+                self.catalogo.iter().filter(|f| Some(&f.id) != faixa.as_ref()).cloned().map(Item::Faixa).collect(),
+            ),
             CorpoDoPedido::Resolver { .. } if self.falhas_de_rede > 0 => {
                 self.falhas_de_rede -= 1;
                 CorpoDaResposta::erro_com(Causa::Rede, "sem conexão")
@@ -120,6 +128,8 @@ impl Servico for Exemplo {
                         cabecalhos: vec![("User-Agent".into(), "provedor-exemplo".into())],
                         formato: Some("wav".into()),
                         duracao_s: f.duracao_s,
+                        partes: Vec::new(),
+                        ao_vivo: false,
                     }),
                     None => CorpoDaResposta::erro("este exemplo não tem áudio"),
                 }
@@ -136,7 +146,7 @@ impl Servico for Exemplo {
                     ..Default::default()
                 })])
             }
-            CorpoDoPedido::Entrar | CorpoDoPedido::Sair | CorpoDoPedido::Conta if self.conta.is_some() => {
+            CorpoDoPedido::Entrar { .. } | CorpoDoPedido::Sair | CorpoDoPedido::Conta if self.conta.is_some() => {
                 self.atender_conta(&pedido)
             }
             CorpoDoPedido::Tocador if tem("--sozinho") => {
@@ -234,7 +244,7 @@ impl Exemplo {
     fn atender_conta(&mut self, pedido: &CorpoDoPedido) -> CorpoDaResposta {
         let conta = self.conta.get_or_insert_with(Conta::default);
         match pedido {
-            CorpoDoPedido::Entrar => {
+            CorpoDoPedido::Entrar { .. } => {
                 conta.situacao = SituacaoDaConta::Entrando;
                 CorpoDaResposta::Ok
             }

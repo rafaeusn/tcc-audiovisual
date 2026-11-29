@@ -50,13 +50,26 @@ pub enum CorpoDoPedido {
     },
     /// A biblioteca da conta (capacidade `Biblioteca`): playlists, álbuns e artistas salvos nela, na ordem do serviço.
     Biblioteca,
+    /// O rádio (capacidade `Radio`): faixas parecidas com uma faixa ou com um artista (um dos dois), sem a semente. Para
+    /// tocar sem fim, o Player pede de novo o rádio da última faixa e tira as repetidas.
+    Radio {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        faixa: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artista: Option<String>,
+    },
     /// Como tocar uma faixa.
     Resolver {
         faixa: String,
     },
     /// Começa o login (capacidade `Conta`): o provedor responde `ok` na hora (ou `erro`) e o login continua nele; o
     /// Player pergunta `conta` até sair de `entrando`.
-    Entrar,
+    Entrar {
+        /// O que a pessoa colou para entrar, quando o login é colando (`Conta::colar`): no YouTube Music, o cabeçalho
+        /// Cookie copiado do navegador. Sem ela, o provedor abre o navegador (ou diz que precisa dela).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chave: Option<Segredo>,
+    },
     /// Sai da conta e esquece a credencial guardada.
     Sair,
     /// Como está a conta agora.
@@ -280,6 +293,13 @@ pub struct Conta {
     /// Em `entrando`: o navegador está aberto, esperando a pessoa (senão, a credencial guardada está renovando).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub navegador: bool,
+    /// Entra-se colando (o cabeçalho Cookie do navegador), e não pelo navegador que o provedor abre: a tela oferece
+    /// colar o que foi copiado.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub colar: bool,
+    /// O serviço funciona sem a conta (ela só traz a biblioteca): a tela não pede para entrar a toda hora.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opcional: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,10 +394,24 @@ pub enum Fonte {
         formato: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duracao_s: Option<f64>,
+        /// Quando o áudio vem em pedaços (um HLS sem cifra, como o do SoundCloud): as partes em ordem, com o tamanho
+        /// de cada uma. O Player as lê uma depois da outra, como um arquivo só (`url` vale só como nome).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        partes: Vec<Parte>,
+        /// Uma transmissão ao vivo (uma rádio): sem fim e sem pular; o Player não a pré-analisa.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ao_vivo: bool,
     },
     /// O provedor toca sozinho (uma WebView2 com o player do serviço, por exemplo); o Player captura o som do
     /// processo `pid` para o visual.
     TocaSozinho { pid: u32 },
+}
+
+/// Um pedaço do áudio: o endereço e quantos bytes ele tem.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Parte {
+    pub url: String,
+    pub tamanho: u64,
 }
 
 /// Uma linha de resposta lida: a resposta inteira ou, se só o `id` deu para ler, o erro para entregar a quem
@@ -415,7 +449,10 @@ mod testes {
     #[test]
     fn conta_no_fio() {
         let p: Pedido = serde_json::from_str(r#"{"id":3,"pedido":"entrar"}"#).expect("entrar");
-        assert_eq!(p.corpo, CorpoDoPedido::Entrar);
+        assert_eq!(p.corpo, CorpoDoPedido::Entrar { chave: None });
+        let colado = Pedido { id: 8, corpo: CorpoDoPedido::Entrar { chave: Some(Segredo("SID=abc".into())) } };
+        assert_eq!(em_linha(&colado), r#"{"id":8,"pedido":"entrar","chave":"SID=abc"}"#);
+        assert!(!format!("{colado:?}").contains("abc"), "o segredo não aparece no registro");
         let sair: Pedido = serde_json::from_str(r#"{"id":6,"pedido":"sair"}"#).expect("sair");
         assert_eq!(sair.corpo, CorpoDoPedido::Sair);
         assert_eq!(em_linha(&Pedido { id: 7, corpo: CorpoDoPedido::Conta }), r#"{"id":7,"pedido":"conta"}"#);
@@ -502,6 +539,11 @@ mod testes {
         assert_eq!(inicio, r#"{"id":2,"pedido":"inicio"}"#);
         let biblioteca = em_linha(&Pedido { id: 4, corpo: CorpoDoPedido::Biblioteca });
         assert_eq!(biblioteca, r#"{"id":4,"pedido":"biblioteca"}"#);
+        let radio =
+            em_linha(&Pedido { id: 5, corpo: CorpoDoPedido::Radio { faixa: Some("f1".into()), artista: None } });
+        assert_eq!(radio, r#"{"id":5,"pedido":"radio","faixa":"f1"}"#);
+        let lido = ler_pedido(r#"{"id":6,"pedido":"radio","artista":"a1"}"#).expect("linha").expect("pedido");
+        assert_eq!(lido.corpo, CorpoDoPedido::Radio { faixa: None, artista: Some("a1".into()) });
         let lido = ler_pedido(r#"{"id":3,"pedido":"buscar","texto":"a\nb"}"#).expect("linha").expect("pedido");
         assert_eq!(lido.corpo, CorpoDoPedido::Buscar { texto: "a\nb".into(), limite: LIMITE_PADRAO });
         assert!(!em_linha(&lido).contains('\n'), "a quebra de linha vai escapada");
@@ -515,6 +557,7 @@ mod testes {
             CorpoDoPedido::Artista { artista: "a".into() },
             CorpoDoPedido::Playlist { playlist: "a".into() },
             CorpoDoPedido::Resolver { faixa: "a".into() },
+            CorpoDoPedido::Radio { faixa: Some("a".into()), artista: None },
         ] {
             let linha = em_linha(&Pedido { id: 8, corpo: corpo.clone() });
             assert_eq!(linha.matches("\"id\"").count(), 1, "{linha}");
@@ -551,6 +594,8 @@ mod testes {
                 cabecalhos: vec![("User-Agent".into(), "z".into())],
                 formato: Some("m4a".into()),
                 duracao_s: Some(12.5),
+                partes: Vec::new(),
+                ao_vivo: false,
             }),
             CorpoDaResposta::Fonte(Fonte::TocaSozinho { pid: 42 }),
             CorpoDaResposta::erro("não deu"),

@@ -18,6 +18,8 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
 # A sessão do Spotify, como o Spotifast (librespot é MIT).
 librespot-core = { version = "0.8", default-features = false, features = ["native-tls"] }
+# Os metadados das faixas do rádio (a estação só manda os endereços), também do librespot (MIT).
+librespot-metadata = { version = "0.8", default-features = false }
 # O login pelo navegador (oauth.rs): o PKCE e os números sorteados pelo sistema.
 base64 = "0.22"
 sha2 = "0.10"

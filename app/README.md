@@ -32,7 +32,7 @@ ao tentar de novo; para uma DLL de build, `cargo clean -p <pacote>` e compilar d
 | `historico` | `crates/historico` | O que foi ouvido, num SQLite local: execuções, estatísticas, as letras já buscadas (com a fonte), o acerto de sincronia de cada música e as traduções |
 | `letras` | `crates/letras` | LRC (também com o tempo de cada palavra), TTML, as fontes em cadeia (Better Lyrics, Unison, LRCLIB), a tradução pela Unison e as letras latinas ([F4](../docs/f4-letras.md)) |
 | `modulos` | `crates/modulos` | O formato dos módulos da Loja: manifesto, ações pedidas, aceite, lista de bloqueio, instalados |
-| `tocador` | `crates/tocador` | Toca arquivos e endereços na internet (baixados aos pedaços, com pulo para qualquer ponto): decodifica (MP3, FLAC, WAV, OGG, M4A), mistura (sem intervalo, crossfade, ganho, equalizador, limitador) e entrega à saída de som por uma fila sem trava |
+| `tocador` | `crates/tocador` | Toca arquivos e endereços na internet (baixados aos pedaços, com pulo para qualquer ponto, uma vez só por faixa: o tocador e a pré-análise leem do mesmo download, e a faixa fica uns minutos na memória): decodifica (MP3, FLAC, WAV, OGG, M4A), mistura (sem intervalo, crossfade, ganho, equalizador, limitador) e entrega à saída de som por uma fila sem trava |
 | `provedores` | `crates/provedores` | Os provedores de música (YouTube Music, Spotify... como programas à parte): formato comum das faixas, protocolo, casador entre serviços e o registro dos instalados. Ainda sem tela no app ([F1](../docs/f1-provedores.md)) |
 | `preanalise` | `crates/preanalise` | Pré-análise das músicas do computador: o motor da análise roda sobre o arquivo inteiro (energia, trechos, drops, BPM) e mede a sonoridade (LUFS, ITU-R BS.1770); cache em `analises.db` |
 | `biblioteca` | `crates/biblioteca` | As músicas do computador: varre as pastas, lê as etiquetas (com ReplayGain) e guarda num acervo SQLite com busca, álbuns, artistas e playlists |
@@ -140,8 +140,34 @@ mais recente das outras e nunca espera por elas.
 - **Página da faixa**: o título de uma faixa (nas listas e no melhor resultado) abre a página dela: capa, artistas e
   álbum como links, Tocar (Pausar, se é ela que toca), A seguir, Na fila e curtir. Abas **Letra** (a letra da
   faixa que toca, com a tela cheia; com a letra à vista no painel, ela fica lá), **Mapa** (a pré-análise:
-  energia por trecho calma, agitada ou intensa, drops, a posição de agora, BPM, tom e duração) e **Parecidas** (só
-  com provedor que tenha rádio).
+  energia por trecho calma, agitada ou intensa, drops, a posição de agora, BPM, tom, compasso e duração) e **Parecidas** (só
+  com provedor que tenha rádio: o rádio da faixa, com "Tocar rádio" em cima).
+- **Rádio**: "Tocar rádio" no menu ⋯ de uma faixa, na aba Parecidas e "Rádio" na página do artista tocam a faixa (ela
+  primeiro) e as parecidas que o serviço manda (YouTube Music e Spotify). É sem fim: quando a fila está acabando, o Player
+  pede o rádio da última música e acrescenta só as que ainda não vieram. Tocar outra coisa desliga o rádio.
+- **Modo preciso** (Ajustes, logo abaixo do que o Modo Escuta ouve; ligado por padrão, `escuta-precisa`): com outro
+  app tocando (Spotify, Spotifast, navegador), o Player pega a música do "tocando agora" do Windows e acha a mesma
+  gravação: primeiro nas pastas do computador (o arquivo é analisado, nada é baixado), senão num serviço com áudio
+  (hoje o YouTube Music, pelo mesmo casador do Match). Pré-analisa e **alinha a análise
+  ao som ao vivo**: compara os ataques graves e agudos da análise com o que a escuta ouviu nos últimos 10 s. Alinhado, o
+  visual é conduzido como nas músicas do computador (o drop no instante certo, as batidas reais, os trechos), e o
+  painel mostra "Pré-analisada", o mapa e o tom. Realinha a cada 10 s e na hora em que a posição do app pula; se a
+  versão achada não for a mesma (ao vivo, remix) ou o alinhamento perder a confiança por 30 s, o visual volta ao ao
+  vivo. Num trecho que se repete igual, ele espera um trecho único para começar. Nada é salvo além da análise.
+  Prova com música de verdade, sem som: `cargo run -p preanalise --example alinhar -- <arquivo ou resposta.json do
+  provedor>`.
+- **O que está tocando?** (o botão de onda no topo, ao lado do Modo Escuta, o mesmo botão na Ilha, ou a tecla O): reconhece pelo som os últimos
+  12 s que a escuta ouviu, pelo algoritmo do SongRec e o Shazam (só a impressão digital vai para o Shazam, nunca o som).
+  O resultado aparece num aviso ("É Blinding Lights, de The Weeknd."). **Reconhecer sozinho** (Ajustes do Modo Escuta,
+  ligado, `reconhecer-sozinho`): com um app que não diz o que toca (vídeo, jogo, set de DJ), reconhece a cada minuto
+  enquanto há som (nunca enquanto a escuta ouve a música do próprio Player); a música reconhecida vira o "tocando agora",
+  com a capa, e entra no modo preciso, com o ponto da música que o
+  Shazam dá. Quando ela é a mesma que o app diz, o ISRC dela vai para o Match. Sai depois de 15 s de silêncio. Prova sem
+  som: `cargo run -p reconhecer --example reconhecer -- <arquivo ou resposta.json do provedor> [segundo]`.
+- **Dar nome às músicas sem nome** (Configurações › Reprodução › Músicas do computador; ligado, `etiquetar-sozinho`): as
+  músicas do computador sem artista na etiqueta ("Artista desconhecido") são reconhecidas pelo som, uma a cada 20 s, pelos
+  12 s do meio do arquivo. O nome, o artista, o álbum e a capa ficam no acervo do Player: **o arquivo não é alterado**, e uma
+  nova varredura das pastas mantém o reconhecido. A que não é reconhecida não é tentada de novo.
 - **O que o Modo Escuta ouve** (Ajustes): "Todo o PC" (o padrão) ou um app só, escolhido entre os que estão
   com som aberto. Com um app escolhido, o visual ouve só ele (captura por processo do Windows, com os processos
   que o app abre) e o "tocando agora" segue só ele: um anúncio no navegador não mexe em nada de quem escolheu o
@@ -207,10 +233,10 @@ mais recente das outras e nunca espera por elas.
 - **Com a janela escondida ou minimizada**, o player local continua atendido (a fila anda, as teclas de mídia e a
   bandeja respondem): um relógio de 200 ms faz o que antes só acontecia no desenho.
 - **Pré-análise** (músicas do computador): antes de tocar, o app analisa o arquivo inteiro com a receita da prévia
-  (batidas por programação dinâmica, tempo forte do compasso, clareza do pulso, trechos pela novidade, energia
+  (batidas por programação dinâmica, o compasso de 3 ou 4 tempos (valsas e 6/8 em 3) com o tempo forte, clareza do pulso, trechos pela novidade, energia
   calibrada no corpus, drops no ataque exato, tom) e guarda em `analises.db` (refaz se o arquivo mudar). Durante a
   música, o visual é conduzido por essa linha do tempo: o pump cai em cada batida, mais forte no tempo forte; o
-  drop, no instante dele; a subida começa até 16 s antes; o módulo Ritmo acende o tempo certo do compasso e mostra
+  drop, no instante dele; a subida começa até 16 s antes; o módulo Ritmo mostra um ponto por tempo (3 ou 4), acende o certo e mostra
   o tom (com a notação Camelot). A música de agora e as duas seguintes vêm
   primeiro; o resto da biblioteca é analisado aos poucos, em prioridade baixa (Ajustes, "Analisar a biblioteca",
   com o andamento). Com a análise pronta: o mapa de energia do dock aparece inteiro desde o começo; a "Estrutura
@@ -267,7 +293,26 @@ mais recente das outras e nunca espera por elas.
   seguinte entra sem intervalo. Um provedor que trava é reaberto sozinho.
 - **YouTube Music** (F3): vem pronto com o app, sem conta. A busca traz faixas, álbuns, artistas e playlists dele
   (cada tipo pedido ao mesmo tempo, com prazo de 8 s cada), e as faixas tocam inteiras, com capa, visual, BPM, tom e drops da pré-análise. Na Loja, aba Provedores, ele
-  aparece como "Vem com o app" (dá para desligar).
+  aparece como "Vem com o app" (dá para desligar). **A conta (opcional)**: na Biblioteca do YouTube Music, "Entre na
+  sua conta" explica como copiar o cabeçalho Cookie do navegador (F12, Rede, um pedido a music.youtube.com) e
+  "Colar os cookies copiados" o manda direto ao provedor (também vale um `cookies.txt` exportado). Ele fica cifrado
+  neste computador e só vai ao YouTube. Com a conta, a Biblioteca traz as Músicas curtidas, o Histórico e as playlists,
+  álbuns e artistas salvos, e as playlists privadas abrem. Se o YouTube recusar os cookies depois, a conta sai e o
+  cartão volta.
+- **SoundCloud** (fase 3): também vem pronto com o app, sem conta. Busca (faixas, perfis, álbuns e playlists),
+  Início (as seleções do SoundCloud), álbum, playlist, artista e rádio (as relacionadas). Quase todas as faixas
+  chegam em pedaços (HLS sem cifra); o Player os lê como um arquivo só, com pulo para qualquer ponto e pré-análise.
+  A faixa que é só a prévia de 30 s (SoundCloud Go+) ou que vem cifrada não toca, e o aviso diz por quê.
+- **Rádios** (fase 3): rádios ao vivo da internet pelo Radio Browser, um diretório aberto e gratuito, prontas com o app.
+  Busca pelo nome e pelo gênero; no Início, as mais ouvidas no Brasil e no mundo e prateleiras de Pop, Rock,
+  Eletrônica, Lo-fi, Jazz e Sertanejo. Tocam MP3 e AAC (inclusive AAC+); a barra mostra o mapa de energia rolando, sem
+  tempo total, e o visual reage ao som de verdade. Uma conexão que cai é reaberta sozinha, e a memória guarda só uns
+  2 MB do que passou. A rádio não é pré-analisada (não tem fim).
+- **Podcasts** (fase 3): prontos com o app. A busca e as paradas (os mais ouvidos no Brasil e nos Estados Unidos) vêm da
+  API pública da Apple, e os episódios, do feed RSS de cada programa (até os 300 mais novos). A página do programa é a de
+  lista, com o rótulo "Podcast", a descrição, "N episódios" e o dia de cada episódio no lugar do álbum. Um episódio toca
+  como uma faixa, com pulo para qualquer ponto; o que passa de 20 min não é pré-analisado. Os podcasts do YouTube Music
+  ainda não abrem (ficam de fora da busca dele).
 - **Configurações** (`Ctrl ,` ou o botão de controles na barra lateral): uma página com seções (Geral, Aparência,
   Visual, Som, Ilha, Atalhos, Sobre). Larga, as seções ficam numa coluna à esquerda; média, viram fichas no topo;
   estreita, a página vai para a área do painel e rola inteira, com o visual em cima. As mudanças valem na hora e

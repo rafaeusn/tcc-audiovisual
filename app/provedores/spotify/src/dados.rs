@@ -32,6 +32,12 @@ pub type ComDetalhe = (Vec<Item>, Detalhe);
 pub trait Consultas: Send + Sync {
     /// Faz os pedidos (alguns por vez), até `ate`, e devolve as respostas na mesma ordem.
     fn consultar(&self, pedidos: &[Pedido], ate: Instant) -> Vec<Result<Value, Falha>>;
+
+    /// A estação (o rádio) de `semente` (`spotify:track:…` ou `spotify:artist:…`), pela sessão, como o Spotifast: o
+    /// contexto `spotify:station:…`, que traz só os endereços das faixas, mais os metadados de cada uma.
+    fn estacao(&self, _semente: &str, _ate: Instant) -> Result<Vec<provedores::Faixa>, Falha> {
+        Err(Falha::Resposta("sem estação".into()))
+    }
 }
 
 pub struct Dados {
@@ -238,6 +244,31 @@ impl Dados {
                 "enableWatchFeedEntrypoint": false})
         };
         self.com_detalhe(&lista, pagina, conversao::playlist, conversao::detalhe_da_playlist)
+    }
+
+    /// O rádio de uma faixa ou de um artista (a estação do Spotify), sem a semente.
+    pub fn radio(&self, faixa: Option<&str>, artista: Option<&str>) -> Result<Vec<Item>, String> {
+        let semente = match (faixa, artista) {
+            (Some(f), _) => format!("spotify:track:{f}"),
+            (None, Some(a)) => format!("spotify:artist:{a}"),
+            (None, None) => return Err("o rádio precisa de uma faixa ou de um artista".into()),
+        };
+        let ate = Self::prazo();
+        let estacao = match self.fonte.estacao(&semente, ate) {
+            Err(Falha::Sessao) => {
+                let espera = ate.saturating_duration_since(Instant::now()).min(PRAZO_DA_REENTRADA);
+                self.login.reconectar(espera)?;
+                self.fonte.estacao(&semente, ate)
+            }
+            outra => outra,
+        }
+        .map_err(|f| f.frase())?;
+        let semente_id = faixa.unwrap_or_default();
+        let itens: Vec<Item> = estacao.into_iter().filter(|f| f.id != semente_id).map(Item::Faixa).collect();
+        if itens.is_empty() {
+            return Err("o Spotify não mandou parecidas para esta música".into());
+        }
+        Ok(itens)
     }
 
     /// As playlists, os álbuns e os artistas da conta, na ordem do Spotify, com as Músicas Curtidas primeiro.

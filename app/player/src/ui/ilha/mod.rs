@@ -99,6 +99,8 @@ struct Dados {
     tamanho: TamanhoIlha,
     travada: bool,
     ao_pairar: bool,
+    /// O reconhecimento pelo som está a caminho (o botão de onda fica aceso).
+    reconhecendo: bool,
     /// Em que monitor a Ilha está e quantos há (com mais de um).
     monitor: Option<(usize, usize)>,
     retrato: Retrato,
@@ -163,6 +165,7 @@ impl Dados {
             tamanho: p.ajustes.ilha_tamanho,
             travada: p.ajustes.ilha_travada,
             ao_pairar: p.ajustes.ilha_ao_pairar,
+            reconhecendo: p.reconhecendo(),
             monitor: None,
             retrato: p.retrato,
             paleta_fixa: (!p.ajustes.cores_reativas)

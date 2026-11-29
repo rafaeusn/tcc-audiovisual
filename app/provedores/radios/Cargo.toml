@@ -1,0 +1,20 @@
+[package]
+name = "provedor-radios"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Provedor das rádios ao vivo para o Player (fase 3, parte 4): busca, as mais ouvidas e por gênero, pelo diretório aberto Radio Browser, e o endereço da transmissão."
+
+[[bin]]
+name = "provedor-radios"
+path = "src/main.rs"
+
+[dependencies]
+provedores.workspace = true
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+native-tls = "0.2"
+
+[lints]
+workspace = true

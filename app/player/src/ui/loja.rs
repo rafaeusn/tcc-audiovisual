@@ -464,7 +464,7 @@ impl Player {
                         d.child(self.pilula_da_loja(("prov-conta", i), rotulo, convite).on_click(cx.listener(
                             move |this, _: &ClickEvent, _, cx| {
                                 if convite {
-                                    this.local.remoto.entrar(&s_conta);
+                                    this.entrar_na_conta(&s_conta, cx);
                                 } else {
                                     this.local.remoto.sair(&s_conta);
                                 }

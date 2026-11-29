@@ -74,6 +74,10 @@ pub struct Lista {
     pub salvos: Arc<Vec<(biblioteca::Salvo, Option<provedores::Item>)>>,
     /// Quantos pedidos a thread já atendeu quando publicou esta lista (eles chegam em ordem: [`Local::enviados`]).
     pub atendidos: u64,
+    /// A música de fora (a chave dela) e o arquivo do acervo que é a mesma música, quando há.
+    pub de_fora: Option<(PathBuf, Option<PathBuf>)>,
+    /// Arquivos sem nome na etiqueta que o reconhecimento ainda não tentou (os primeiros).
+    pub sem_etiqueta: Arc<Vec<PathBuf>>,
 }
 
 enum Pedido {
@@ -107,6 +111,10 @@ enum Pedido {
     Fixar(String, biblioteca::TipoSalvo, String, bool),
     /// Entra nos recentes.
     Recente(biblioteca::Salvo),
+    /// Procura no acervo a música que outro app toca (o modo preciso analisa o arquivo em vez de baixar).
+    AcharDeFora(Option<Box<Musica>>),
+    /// O que o reconhecimento disse de um arquivo sem etiqueta (`None`: não achou).
+    GuardarEtiqueta(PathBuf, Option<Box<biblioteca::Etiqueta>>),
 }
 
 /// O que a thread da biblioteca sabe desfazer.
@@ -142,9 +150,17 @@ struct Biblio<'a> {
     /// O último apagar/tirar, para o "Desfazer" do aviso.
     volta: Option<Volta>,
     atendidos: u64,
+    de_fora: Option<(PathBuf, Option<PathBuf>)>,
 }
 
 impl Biblio<'_> {
+    /// O arquivo do acervo que é a mesma música que `m` (pelas palavras mais longas do título, e o casador decide).
+    fn achar_de_fora(&self, m: &Musica) -> Option<PathBuf> {
+        let filtro = Filtro { consulta: crate::preciso::palavras_de_busca(&m.titulo), ..Filtro::default() };
+        let candidatos = self.acervo.buscar(&filtro, 40).unwrap_or_default();
+        crate::preciso::par_no_computador(m, &candidatos).map(|c| c.caminho.clone())
+    }
+
     fn publicar(&self, varrendo: Option<String>) {
         let grupos = match self.visao {
             Visao::Musicas => Vec::new(),
@@ -185,6 +201,8 @@ impl Biblio<'_> {
                     .collect(),
             ),
             atendidos: self.atendidos,
+            de_fora: self.de_fora.clone(),
+            sem_etiqueta: Arc::new(self.acervo.sem_etiqueta(20).unwrap_or_default()),
         };
         trocar(self.lista, nova);
         self.versao.fetch_add(1, Ordering::Release);
@@ -237,6 +255,19 @@ impl Biblio<'_> {
         match pedido {
             Pedido::Buscar(nova) => self.filtro.consulta = nova,
             Pedido::Procurar(texto) => self.procura = texto,
+            Pedido::GuardarEtiqueta(arquivo, etiqueta) => {
+                avisar(self.acervo.guardar_etiqueta(&arquivo, etiqueta.as_deref()), "guardar a etiqueta reconhecida");
+            }
+            Pedido::AcharDeFora(m) => {
+                self.de_fora = m.map(|m| {
+                    let m = *m;
+                    let achada = self.achar_de_fora(&m);
+                    if let Some(a) = &achada {
+                        log::info!("modo preciso: {} está no computador ({})", m.titulo, a.display());
+                    }
+                    (m.caminho, achada)
+                });
+            }
             Pedido::Origem(origem) => self.mostrar(origem),
             Pedido::Album(album) => self.filtro.album = album,
             Pedido::Artista(artista) => self.filtro.artista = artista,
@@ -336,6 +367,7 @@ fn rodar_biblioteca(
         filtro: Filtro::default(),
         visao: Visao::default(),
         procura: String::new(),
+        de_fora: None,
         lista,
         versao,
         parar,
@@ -511,12 +543,17 @@ pub struct Local {
     reaberta: Option<PathBuf>,
     /// A música de agora toca no tocador do próprio serviço.
     externo: Option<Externo>,
+    /// A música que outro app está tocando, como faixa de serviço "escuta" (o modo preciso acha a gravação e analisa).
+    de_fora: Option<Musica>,
     /// Um aviso para a pessoa (uma faixa de provedor que não tocou): o app mostra e limpa.
     pub aviso: Option<String>,
     /// Arquivos que não abriram, seguidos: com a fila toda ruim, para em vez de rodar sem fim.
     falhas_seguidas: usize,
     /// Igualar o volume pelo ReplayGain (vale a partir da próxima música).
     pub volume_igualado: bool,
+    /// Reconhecer pelo som as músicas sem nome (o ajuste `etiquetar-sozinho`).
+    pub etiquetar: bool,
+    etiquetador: crate::etiquetador::Etiquetador,
     controles: Option<MediaControls>,
     eventos: Receiver<MediaControlEvent>,
     /// Para mandar comandos ao player local de fora da interface (bandeja, botões da barra de tarefas).
@@ -539,6 +576,7 @@ impl Local {
         provedores_desligados: &[String],
     ) -> Self {
         let preanalista = crate::preanalista::Preanalista::iniciar(pasta.clone(), analisar_biblioteca);
+        let etiquetador = crate::etiquetador::Etiquetador::iniciar(pasta.as_deref());
         let remoto =
             crate::remoto::Remoto::iniciar(pasta.as_ref().map(|p| p.join("provedores")), provedores_desligados);
         let lista_viva = Arc::new(Mutex::new(Lista::default()));
@@ -597,9 +635,12 @@ impl Local {
             parada: false,
             reaberta: None,
             externo: None,
+            de_fora: None,
             aviso: None,
             falhas_seguidas: 0,
             volume_igualado: true,
+            etiquetar: true,
+            etiquetador,
             controles,
             eventos,
             envio_eventos,
@@ -771,6 +812,37 @@ impl Local {
         self.atual().and_then(|m| self.preanalista.analise(&m.caminho))
     }
 
+    /// O modo preciso: a música que outro app toca (`None`: nenhuma). Ela é casada num provedor com áudio e analisada
+    /// antes das músicas da fila.
+    pub fn ouvir_de_fora(&mut self, m: Option<Musica>) {
+        if self.de_fora != m {
+            // A mesma música com outra duração (o app demorou a dizer) não precisa procurar de novo.
+            let outra = self.de_fora.as_ref().map(|d| &d.caminho) != m.as_ref().map(|m| &m.caminho);
+            if outra {
+                self.pedir(Pedido::AcharDeFora(m.clone().map(Box::new)));
+            }
+            self.de_fora = m;
+            self.guiar_a_preanalise();
+        }
+    }
+
+    /// O que o acervo respondeu sobre a música de fora: `None` enquanto não respondeu; `Some(None)`, não está no
+    /// computador; `Some(Some(arquivo))`, está.
+    fn arquivo_de_fora(&self) -> Option<Option<&PathBuf>> {
+        let m = self.de_fora.as_ref()?;
+        match &self.lista.de_fora {
+            Some((chave, arquivo)) if *chave == m.caminho => Some(arquivo.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// A pré-análise da música de fora, se já está pronta (do arquivo do computador, quando ela está lá).
+    pub fn analise_de_fora(&self) -> Option<Arc<preanalise::Analise>> {
+        let m = self.de_fora.as_ref()?;
+        let chave = self.arquivo_de_fora().flatten().unwrap_or(&m.caminho);
+        self.preanalista.analise(chave)
+    }
+
     pub fn preanalista(&self) -> &crate::preanalista::Preanalista {
         &self.preanalista
     }
@@ -791,6 +863,20 @@ impl Local {
     fn guiar_a_preanalise(&mut self) {
         use crate::preanalista::{Alvo, AlvoRemoto};
         let mut prioridade = Vec::new();
+        // A de fora só existe enquanto ela é a origem: vem primeiro. No computador, analisa o arquivo; fora dele, a
+        // gravação que o Match achar (depois de o acervo responder, para não baixar à toa).
+        if let Some(m) = &self.de_fora {
+            match self.arquivo_de_fora() {
+                Some(Some(arquivo)) => prioridade.push(Alvo::arquivo(arquivo.clone())),
+                Some(None) => {
+                    let (par, endereco) = self.remoto.alvo_da_analise(m, false);
+                    let longa = m.duracao_s > preanalise::DURACAO_MAXIMA_S;
+                    let remota = Some(AlvoRemoto { isrc: None, par, endereco, longa });
+                    prioridade.push(Alvo { caminho: m.caminho.clone(), remota });
+                }
+                None => {}
+            }
+        }
         if let Some(i) = self.fila.atual() {
             prioridade.extend(self.fila.itens().iter().skip(i).take(3).enumerate().map(|(n, m)| match &m.remota {
                 None => Alvo::arquivo(m.caminho.clone()),
@@ -802,7 +888,12 @@ impl Local {
                     };
                     Alvo {
                         caminho: m.caminho.clone(),
-                        remota: Some(AlvoRemoto { isrc: r.isrc.clone(), par, endereco }),
+                        remota: Some(AlvoRemoto {
+                            isrc: r.isrc.clone(),
+                            par,
+                            endereco,
+                            longa: m.duracao_s > preanalise::DURACAO_MAXIMA_S,
+                        }),
                     }
                 }
             }));
@@ -1256,9 +1347,11 @@ impl Local {
         let destino = self.capa.clone();
         let arquivo = musica.caminho.clone();
         let endereco = musica.remota.as_ref().map(|r| r.capa.clone());
+        // Sem capa embutida, a que o reconhecimento trouxe (fase 2, parte 4).
+        let reconhecida = self.etiquetador.capa_de(&arquivo);
         let lendo = std::thread::Builder::new().name("capa".into()).spawn(move || {
             let bytes = match endereco {
-                None => biblioteca::capa(&arquivo),
+                None => biblioteca::capa(&arquivo).or_else(|| reconhecida.and_then(|c| std::fs::read(c).ok())),
                 Some(Some(url)) => tocador::rede::baixar_pequeno(&url, 8 * 1024 * 1024)
                     .map_err(|e| log::debug!("capa não baixada: {e}"))
                     .ok(),
@@ -1279,6 +1372,12 @@ impl Local {
     /// atende as teclas de mídia e mantém o Windows informado.
     pub fn quadro(&mut self) {
         self.remoto.quadro();
+        // (Pedido uma vez só; se o provedor ainda abria, pede de novo.) Só se ela não está no computador.
+        if let Some(m) = &self.de_fora
+            && matches!(self.arquivo_de_fora(), Some(None))
+        {
+            self.remoto.resolver(m);
+        }
         // O endereço da faixa de agora chegou (ou não deu).
         if let Some(chave) = self.esperando_endereco.clone() {
             match self.fila.musica_atual().cloned() {
@@ -1300,6 +1399,10 @@ impl Local {
         if versao != self.versao_vista {
             self.versao_vista = versao;
             self.lista = ler(&self.lista_viva);
+        }
+        let sem_etiqueta = self.lista.sem_etiqueta.clone();
+        if let Some((arquivo, etiqueta)) = self.etiquetador.quadro(self.etiquetar, &sem_etiqueta, Instant::now()) {
+            self.pedir(Pedido::GuardarEtiqueta(arquivo, etiqueta.map(Box::new)));
         }
         let do_tocador = self.tocador.situacao();
         if self.externo.is_some() {
@@ -1507,6 +1610,7 @@ mod testes {
             parar: &parar,
             volta: None,
             atendidos: 0,
+            de_fora: None,
         };
         b.atender(Pedido::Procurar("lume".into()));
         b.publicar(None);
@@ -1518,6 +1622,51 @@ mod testes {
         b.publicar(None);
         let l: Lista = ler(&lista);
         assert_eq!((l.achadas.len(), l.musicas.len()), (0, 1), "vazia não traz o acervo inteiro");
+    }
+
+    #[test]
+    fn a_musica_de_fora_e_procurada_no_acervo() {
+        let mut acervo = Acervo::em_memoria().expect("acervo");
+        let pasta = Path::new("C:/musicas");
+        acervo.adicionar_pasta(pasta).expect("pasta");
+        let musica = |t: &str, a: &str| Musica {
+            caminho: pasta.join(format!("{t}.flac")),
+            titulo: t.into(),
+            artista: a.into(),
+            duracao_s: 200.0,
+            ..Default::default()
+        };
+        acervo
+            .guardar_varredura(pasta, &[musica("Blinding Lights", "The Weeknd"), musica("Farol", "Lume")])
+            .expect("guardar");
+        let (lista, versao, parar) = (Mutex::default(), AtomicU64::new(0), AtomicBool::new(false));
+        let mut b = Biblio {
+            acervo,
+            filtro: Filtro::default(),
+            visao: Visao::default(),
+            procura: String::new(),
+            lista: &lista,
+            versao: &versao,
+            parar: &parar,
+            volta: None,
+            atendidos: 0,
+            de_fora: None,
+        };
+        let f = |t: &str, a: &str| sessao::Faixa { titulo: t.into(), artista: a.into(), ..Default::default() };
+        let de_fora = crate::preciso::musica_de_fora(&f("Blinding Lights (Official Video)", "The Weeknd"), 200.0);
+        let chave = de_fora.as_ref().map(|m| m.caminho.clone()).expect("tem título");
+        b.atender(Pedido::AcharDeFora(de_fora.map(Box::new)));
+        b.publicar(None);
+        let l: Lista = ler(&lista);
+        assert_eq!(l.de_fora, Some((chave, Some(pasta.join("Blinding Lights.flac")))));
+        let outra = crate::preciso::musica_de_fora(&f("Save Your Tears", "The Weeknd"), 215.0);
+        let chave = outra.as_ref().map(|m| m.caminho.clone()).expect("tem título");
+        b.atender(Pedido::AcharDeFora(outra.map(Box::new)));
+        b.publicar(None);
+        assert_eq!(ler(&lista).de_fora, Some((chave, None)), "não está no computador");
+        b.atender(Pedido::AcharDeFora(None));
+        b.publicar(None);
+        assert_eq!(ler(&lista).de_fora, None);
     }
 
     #[test]

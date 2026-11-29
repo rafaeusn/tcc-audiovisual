@@ -30,6 +30,8 @@ mod loja;
 mod menu;
 mod midia;
 mod navegar;
+mod radio;
+mod reconhecimento;
 pub(crate) use menu::AbaDoPainel;
 pub(crate) use navegar::ALTURA_DO_COMANDO;
 mod salvos;
@@ -190,6 +192,8 @@ pub struct Player {
     pub(crate) inicio_lido: RefCell<Option<salvos::InicioLido>>,
     /// Um álbum, playlist ou artista para tocar quando as faixas chegarem (o botão de tocar de um cartão).
     pub(crate) tocar_ao_chegar: Option<(crate::remoto::PedidoDePagina, Instant, menu::AoChegar)>,
+    /// O rádio: a semente que vai começar, ou o rádio sem fim tocando.
+    pub(crate) radio: crate::radio::Radio,
     /// O menu aberto (do botão direito ou do ⋯).
     pub(crate) menu: Option<menu::MenuAberto>,
     /// O que o painel mostra: os módulos, a fila ou a letra.
@@ -246,12 +250,22 @@ pub struct Player {
     mapa_da_analise: Option<usize>,
     /// O modo arquivo do diretor: com a música local pré-analisada, conduz o visual pela linha do tempo.
     condutor: preanalise::condutor::Condutor,
+    /// O modo preciso: o relógio da música de outro app, alinhado ao som ao vivo.
+    preciso: crate::preciso::Preciso,
+    /// O reconhecimento pelo som (o Shazam, pelo algoritmo do SongRec).
+    reconhecedor: crate::reconhecedor::Reconhecedor,
+    /// Desde quando a escuta ouve som sem parar (o reconhecimento sozinho espera 12 s de som).
+    som_desde: Option<Instant>,
+    /// Desde quando está em silêncio (a música reconhecida sai depois de um tempo calado).
+    silencio_desde: Option<Instant>,
     /// O impulso da forma: a soma do ao vivo (quando é ele que conduz) e do condutor (quando é a análise), para
     /// não dar salto na troca entre os dois.
     impulso_vivo: f64,
     impulso_saida: f64,
     /// Em que tempo do compasso estamos, quando a análise sabe (o módulo Ritmo acende o tempo forte certo).
     compasso_da_analise: Option<u8>,
+    /// Quantos tempos tem o compasso (3 ou 4; sem análise, 4): os pontos do módulo Ritmo.
+    pub(crate) tempos_no_compasso: u8,
     t_mapa: f32,
     /// Batida atual do compasso (0 a 3), só para o indicador do painel.
     pub(crate) batida: usize,
@@ -457,6 +471,7 @@ impl Player {
             busca_lida: RefCell::default(),
             inicio_lido: RefCell::default(),
             tocar_ao_chegar: None,
+            radio: crate::radio::Radio::default(),
             menu: None,
             aba_do_painel: AbaDoPainel::default(),
             rolagem_da_fila: gpui::UniformListScrollHandle::new(),
@@ -494,9 +509,14 @@ impl Player {
             mapa: vec![-1.0; CELULAS_MAPA],
             mapa_da_analise: None,
             condutor: preanalise::condutor::Condutor::default(),
+            preciso: crate::preciso::Preciso::iniciar(),
+            reconhecedor: crate::reconhecedor::Reconhecedor::iniciar(),
+            som_desde: None,
+            silencio_desde: None,
             impulso_vivo: 0.0,
             impulso_saida: 0.0,
             compasso_da_analise: None,
+            tempos_no_compasso: 4,
             t_mapa: 0.0,
             batida: 0,
             fase_anterior: 0.0,
@@ -933,6 +953,7 @@ impl Player {
                     self.edicao = false;
                 }
             }
+            Comando::Reconhecer => self.reconhecer_agora(true),
             Comando::AbrirLetra => {
                 if self.mini {
                     self.alternar_mini(window);
@@ -1178,6 +1199,7 @@ impl Player {
         let aj = &self.ajustes;
         self.local.preanalista().analisar_biblioteca(aj.analisar_biblioteca);
         self.local.volume_igualado = aj.volume_igualado;
+        self.local.etiquetar = aj.etiquetar_sozinho;
         self.local.mixagem(aj.crossfade_s, if aj.eq_ligado { aj.eq.clone() } else { Vec::new() });
     }
 
@@ -1387,6 +1409,7 @@ impl Player {
         self.conferir_espaco();
         self.conferir_salvos_pendentes();
         self.conferir_tocar_ao_chegar();
+        self.seguir_o_radio();
         self.lembrar_o_que_toca();
         self.completar_o_recente();
         self.pedir_paginas_da_rota();
@@ -1400,6 +1423,7 @@ impl Player {
             }
         }
         let outro_mudou = self.ler_outro();
+        let reconhecida_mudou = self.seguir_reconhecimento();
         let local = self.escolher_origem();
         if std::mem::replace(&mut self.origem_local, local) != local {
             self.ler_volume();
@@ -1419,12 +1443,13 @@ impl Player {
                 self.atualizar_midia(estado);
             }
             None => {
-                if self.era_local || outro_mudou {
+                if self.era_local || outro_mudou || reconhecida_mudou {
                     self.era_local = false;
-                    self.atualizar_midia(self.outro.clone());
+                    self.atualizar_midia(self.outro_na_tela());
                 }
             }
         }
+        self.seguir_de_fora();
         self.aplicar_preanalise(dt);
         if let Some(s) = &self.sistema {
             s.tocando(self.midia.tocando);

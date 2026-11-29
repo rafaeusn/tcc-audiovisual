@@ -53,6 +53,7 @@ mod testes {
             "pip",
             "play",
             "prev",
+            "radio",
             "shield",
             "sliders",
             "store",

@@ -8,6 +8,7 @@
 //!
 //! O resultado vai para um cache ([`cache`]): cada música é analisada uma vez.
 
+pub mod alinhar;
 pub mod cache;
 pub mod condutor;
 pub mod pista;
@@ -22,11 +23,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tocador::fonte::Fonte;
 
 /// Muda quando o jeito de analisar muda: análises de versão antiga são refeitas.
-pub const VERSAO: u32 = 2;
+pub const VERSAO: u32 = 3;
 /// A taxa em que o arquivo é analisado.
 const TAXA: u32 = 44_100;
 /// Músicas mais longas que isto (mixagens de horas) não são analisadas: a análise guarda o áudio na memória.
-const DURACAO_MAXIMA_S: f64 = 20.0 * 60.0;
+pub const DURACAO_MAXIMA_S: f64 = 20.0 * 60.0;
 
 /// Uma batida: quando, a força (0–1, já com a clareza do pulso ali) e se é o tempo forte do compasso.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -110,6 +111,9 @@ pub struct Analise {
     /// Clareza do pulso em cada instante (0–1).
     pub conf: Vec<f32>,
     pub batidas: Vec<Batida>,
+    /// Quantos tempos tem o compasso (3 ou 4): de quantas em quantas batidas vem o tempo forte.
+    #[serde(default = "quatro_tempos")]
+    pub compasso: u8,
     pub ataques: Vec<Ataque>,
     pub drops: Vec<Drop>,
     pub secoes: Vec<Secao>,
@@ -119,6 +123,10 @@ pub struct Analise {
     pub lufs: Option<f32>,
     /// O maior valor de amostra (1 = o máximo sem distorcer).
     pub pico: f32,
+}
+
+fn quatro_tempos() -> u8 {
+    4
 }
 
 /// O nível (calma, agitada, intensa) de uma energia, com os mesmos limiares do rótulo do diretor.
@@ -206,9 +214,9 @@ pub fn analisar(caminho: &Path, parar: &AtomicBool) -> Resultado<Analise> {
 }
 
 /// Analisa uma música de qualquer origem: um arquivo, ou o endereço que um provedor entregou (baixado aos
-/// pedaços, como para tocar).
+/// pedaços, do mesmo download que o tocador usa quando ele também a abre).
 pub fn analisar_origem(origem: &tocador::Origem, parar: &AtomicBool) -> Resultado<Analise> {
-    analisar_fonte(Fonte::abrir_origem(origem, TAXA)?, parar)
+    analisar_fonte(Fonte::abrir_origem_sem_pressa(origem, TAXA)?, parar)
 }
 
 fn analisar_fonte(mut fonte: Fonte, parar: &AtomicBool) -> Resultado<Analise> {
@@ -253,6 +261,7 @@ fn analisar_fonte(mut fonte: Fonte, parar: &AtomicBool) -> Resultado<Analise> {
         preparo: linha.preparo,
         conf: linha.conf,
         batidas: linha.batidas,
+        compasso: linha.metrica.tempos,
         ataques: linha.ataques,
         drops: linha.drops,
         secoes: linha.secoes,

@@ -10,6 +10,7 @@
 //! `provedor-youtube-music --teste "<busca>"` mostra os resultados e o endereço da primeira faixa, para conferir
 //! sem o Player.
 
+mod conta;
 mod conversao;
 mod visionos;
 
@@ -31,7 +32,16 @@ struct YoutubeMusic {
     rt: tokio::runtime::Runtime,
     rp: RustyPipe,
     direto: visionos::Direto,
+    /// Há uma conta (um cookie guardado que ainda não foi recusado).
+    dentro: bool,
+    /// Por que a conta saiu ou não entrou (para a tela).
+    erro_da_conta: Option<String>,
 }
+
+/// A playlist das músicas curtidas da conta (o id que o YouTube Music usa).
+const CURTIDAS: &str = "LM";
+/// O histórico da conta, como uma playlist da biblioteca.
+const HISTORICO: &str = "historico";
 
 /// Um item da busca principal (os perfis de usuário ficam de fora).
 fn item_da_busca(i: &rustypipe::model::MusicItem) -> Option<Item> {
@@ -40,6 +50,9 @@ fn item_da_busca(i: &rustypipe::model::MusicItem) -> Option<Item> {
         MusicItem::Track(t) => Some(Item::Faixa(faixa(t))),
         MusicItem::Album(a) => Some(Item::Album(album_item(a))),
         MusicItem::Artist(a) => Some(Item::Artista(artista_item(a))),
+        // Os podcasts ficam de fora: o `rustypipe` 0.11 não lê a página deles (nem a de música, nem a `MPSP`, nem a
+        // playlist comum). Os mesmos programas chegam pelo provedor de podcasts, pelo feed RSS.
+        MusicItem::Playlist(p) if p.is_podcast => None,
         MusicItem::Playlist(p) => Some(Item::Playlist(playlist_item(p))),
         MusicItem::User(_) => None,
     }
@@ -75,15 +88,22 @@ impl YoutubeMusic {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
         // O Player passa uma pasta própria para cada provedor guardar o que quiser (aqui, o cache do rustypipe).
         let mut construtor = RustyPipe::builder();
+        // O cache vai cifrado (nele fica o cookie da conta), e não no arquivo de texto do `rustypipe`.
+        let mut dentro = false;
         construtor = match std::env::var_os("TCCPLAYER_PROVEDOR_DADOS") {
             Some(pasta) => {
+                let pasta = std::path::PathBuf::from(pasta);
                 let _ = std::fs::create_dir_all(&pasta);
-                construtor.storage_dir(pasta)
+                let cache = conta::CacheCifrado::na_pasta(&pasta);
+                dentro = cache.tem_cookie();
+                // Os relatórios de erro do `rustypipe` (sem o cookie: ele o tira) ficam na pasta do provedor.
+                let relatorios = rustypipe::report::FileReporter::new(pasta.join("rustypipe_reports"));
+                construtor.storage(Box::new(cache)).reporter(Box::new(relatorios))
             }
             None => construtor.no_storage(),
         };
         let rp = construtor.build().map_err(|e| e.to_string())?;
-        Ok(Self { rt, rp, direto: visionos::Direto::novo()? })
+        Ok(Self { rt, rp, direto: visionos::Direto::novo()?, dentro, erro_da_conta: None })
     }
 
     fn esperar<T>(&self, f: impl Future<Output = T>) -> T {
@@ -122,9 +142,11 @@ impl YoutubeMusic {
             lista(faixas.map(|r| r.map(|r| r.items.items.iter().map(|t| Item::Faixa(faixa(t))).collect()))),
             lista(albuns.map(|r| r.map(|r| r.items.items.iter().map(|a| Item::Album(album_item(a))).collect()))),
             lista(artistas.map(|r| r.map(|r| r.items.items.iter().map(|a| Item::Artista(artista_item(a))).collect()))),
-            lista(
-                playlists.map(|r| r.map(|r| r.items.items.iter().map(|p| Item::Playlist(playlist_item(p))).collect())),
-            ),
+            lista(playlists.map(|r| {
+                r.map(|r| {
+                    r.items.items.iter().filter(|p| !p.is_podcast).map(|p| Item::Playlist(playlist_item(p))).collect()
+                })
+            })),
         ];
         if falhas.len() == 5 {
             return CorpoDaResposta::Erro { mensagem: falhas.join("; "), causa };
@@ -202,14 +224,132 @@ impl YoutubeMusic {
         }
     }
 
-    fn playlist(&self, id: &str) -> CorpoDaResposta {
-        match self.esperar(self.rp.query().music_playlist(id)) {
+    /// Com a conta, os pedidos que dependem dela vão com o cookie (as playlists privadas, as curtidas, o histórico).
+    fn consulta(&self) -> rustypipe::client::RustyPipeQuery {
+        if self.dentro { self.rp.query().authenticated() } else { self.rp.query() }
+    }
+
+    fn playlist(&mut self, id: &str) -> CorpoDaResposta {
+        if id == HISTORICO {
+            return self.historico();
+        }
+        let q = self.consulta();
+        let lida = if id == CURTIDAS && self.dentro {
+            self.esperar(q.music_liked_tracks())
+        } else {
+            self.esperar(q.music_playlist(id))
+        };
+        match lida {
             Ok(p) => com_detalhe(
                 p.tracks.items.iter().map(|t| Item::Faixa(faixa(t))).collect(),
                 conversao::detalhe_da_playlist(&p),
             ),
-            Err(e) => erro_do_youtube(&e),
+            Err(e) => self.erro_com_a_conta(&e),
         }
+    }
+
+    /// As músicas que a conta ouviu por último, como uma playlist.
+    fn historico(&mut self) -> CorpoDaResposta {
+        if !self.dentro {
+            return CorpoDaResposta::erro_com(Causa::SemConta, "Entre na sua conta do YouTube Music.");
+        }
+        match self.esperar(self.consulta().music_history()) {
+            Ok(h) => {
+                let itens: Vec<Item> = h.items.iter().map(|i| Item::Faixa(faixa(&i.item))).collect();
+                let detalhe = provedores::Detalhe {
+                    item: Some(Item::Playlist(provedores::Playlist {
+                        servico: conversao::SERVICO.into(),
+                        id: HISTORICO.into(),
+                        titulo: "Histórico".into(),
+                        ..Default::default()
+                    })),
+                    total: Some(itens.len() as u32),
+                    ..Default::default()
+                };
+                com_detalhe(itens, detalhe)
+            }
+            Err(e) => self.erro_com_a_conta(&e),
+        }
+    }
+
+    /// A biblioteca da conta: as curtidas e o histórico primeiro, depois as playlists, os álbuns e os artistas salvos.
+    fn biblioteca(&mut self) -> CorpoDaResposta {
+        if !self.dentro {
+            return CorpoDaResposta::erro_com(Causa::SemConta, "Entre na sua conta do YouTube Music.");
+        }
+        let q = self.consulta();
+        let (playlists, albuns, artistas) = self.esperar(async {
+            tokio::join!(q.music_saved_playlists(), q.music_saved_albums(), q.music_saved_artists())
+        });
+        if let (Err(e), Err(_), Err(_)) = (&playlists, &albuns, &artistas) {
+            return self.erro_com_a_conta(e);
+        }
+        let fixa = |id: &str, titulo: &str| {
+            Item::Playlist(provedores::Playlist {
+                servico: conversao::SERVICO.into(),
+                id: id.into(),
+                titulo: titulo.into(),
+                ..Default::default()
+            })
+        };
+        let mut itens = vec![fixa(CURTIDAS, "Músicas curtidas"), fixa(HISTORICO, "Histórico")];
+        if let Ok(p) = playlists {
+            itens.extend(p.items.iter().filter(|p| p.id != CURTIDAS).map(|p| Item::Playlist(playlist_item(p))));
+        }
+        if let Ok(a) = albuns {
+            itens.extend(a.items.iter().map(|a| Item::Album(album_item(a))));
+        }
+        if let Ok(a) = artistas {
+            itens.extend(a.items.iter().map(|a| Item::Artista(artista_item(a))));
+        }
+        CorpoDaResposta::itens(itens)
+    }
+
+    /// Um erro num pedido com a conta: se o YouTube recusou o cookie, a conta sai e a tela pede para colar de novo.
+    fn erro_com_a_conta(&mut self, e: &Error) -> CorpoDaResposta {
+        let recusada = matches!(e, Error::Auth(_)) || matches!(e, Error::HttpStatus(401 | 403, _));
+        if self.dentro && recusada {
+            self.dentro = false;
+            self.erro_da_conta = Some("o YouTube não aceitou mais os cookies; copie e cole de novo".into());
+            let _ = self.esperar(self.rp.user_auth_remove_cookie());
+            return CorpoDaResposta::erro_com(
+                Causa::SessaoRecusada,
+                "A conta do YouTube Music saiu: cole os cookies de novo.",
+            );
+        }
+        erro_do_youtube(e)
+    }
+
+    /// Entra com o que a pessoa colou (o cabeçalho Cookie ou um cookies.txt). O `rustypipe` confere no YouTube.
+    fn entrar(&mut self, chave: Option<&str>) -> CorpoDaResposta {
+        let Some(colado) = chave.and_then(conta::ler_colado) else {
+            let motivo = "o que foi colado não é o cabeçalho Cookie de uma conta do Google";
+            self.erro_da_conta = Some(motivo.into());
+            return CorpoDaResposta::erro(format!("Não deu para entrar: {motivo}."));
+        };
+        let feito = match colado {
+            conta::Colado::Cabecalho(c) => self.esperar(self.rp.user_auth_set_cookie(c)),
+            conta::Colado::CookiesTxt(t) => self.esperar(self.rp.user_auth_set_cookie_txt(&t)),
+        };
+        match feito {
+            Ok(()) => {
+                self.dentro = true;
+                self.erro_da_conta = None;
+                CorpoDaResposta::Ok
+            }
+            Err(e) => {
+                let motivo = format!("o YouTube não aceitou os cookies ({e})");
+                self.erro_da_conta = Some(motivo.clone());
+                CorpoDaResposta::erro(format!("Não deu para entrar: {motivo}."))
+            }
+        }
+    }
+
+    fn sair(&mut self) -> CorpoDaResposta {
+        let _ = self.esperar(self.rp.user_auth_remove_cookie());
+        self.dentro = false;
+        self.erro_da_conta = None;
+        CorpoDaResposta::Ok
     }
 
     fn artista(&self, id: &str) -> CorpoDaResposta {
@@ -219,6 +359,28 @@ impl YoutubeMusic {
                 itens.extend(a.albums.iter().map(|al| Item::Album(album_item(al))));
                 com_detalhe(itens, conversao::detalhe_do_artista(&a))
             }
+            Err(e) => erro_do_youtube(&e),
+        }
+    }
+
+    /// O rádio de uma faixa ou de um artista (o artista diz qual é o rádio dele), sem a semente.
+    fn radio(&self, semente: Option<&str>, artista: Option<&str>) -> CorpoDaResposta {
+        let q = self.rp.query();
+        let resultado = match (semente, artista) {
+            (Some(f), _) => self.esperar(q.music_radio_track(f)),
+            (None, Some(a)) => match self.esperar(q.music_artist(a, false)) {
+                Ok(artista) => match artista.radio_id {
+                    Some(r) => self.esperar(q.music_radio(r)),
+                    None => return CorpoDaResposta::erro("este artista não tem rádio no YouTube Music"),
+                },
+                Err(e) => Err(e),
+            },
+            (None, None) => return CorpoDaResposta::erro("o rádio precisa de uma faixa ou de um artista"),
+        };
+        match resultado {
+            Ok(p) => CorpoDaResposta::itens(
+                p.items.iter().filter(|t| Some(t.id.as_str()) != semente).map(|t| Item::Faixa(faixa(t))).collect(),
+            ),
             Err(e) => erro_do_youtube(&e),
         }
     }
@@ -236,6 +398,8 @@ impl YoutubeMusic {
                 cabecalhos: vec![("User-Agent".into(), visionos::AGENTE.into())],
                 formato: Some("m4a".into()),
                 duracao_s: a.duracao_s,
+                partes: Vec::new(),
+                ao_vivo: false,
             }),
             Err(f) => CorpoDaResposta::Erro {
                 mensagem: format!("o YouTube Music não deu o áudio desta faixa: {}", f.motivo),
@@ -258,13 +422,16 @@ impl Servico for YoutubeMusic {
                 Capacidade::Album,
                 Capacidade::Artista,
                 Capacidade::Playlists,
+                Capacidade::Radio,
                 Capacidade::Audio,
+                Capacidade::Conta,
+                Capacidade::Biblioteca,
             ],
             identidade: Some(Identidade {
                 cor: Some(conversao::COR.into()),
                 logo: Some(include_str!("logo.svg").into()),
             }),
-            conta: None,
+            conta: Some(conta::conta(self.dentro, self.erro_da_conta.clone())),
         }
     }
 
@@ -276,6 +443,11 @@ impl Servico for YoutubeMusic {
             CorpoDoPedido::Playlist { playlist } => self.playlist(&playlist),
             CorpoDoPedido::Artista { artista } => self.artista(&artista),
             CorpoDoPedido::Resolver { faixa } => self.resolver(&faixa),
+            CorpoDoPedido::Radio { faixa, artista } => self.radio(faixa.as_deref(), artista.as_deref()),
+            CorpoDoPedido::Biblioteca => self.biblioteca(),
+            CorpoDoPedido::Entrar { chave } => self.entrar(chave.as_ref().map(|c| c.0.as_str())),
+            CorpoDoPedido::Sair => self.sair(),
+            CorpoDoPedido::Conta => CorpoDaResposta::Conta(conta::conta(self.dentro, self.erro_da_conta.clone())),
             outro => erro(format!("o provedor do YouTube Music não sabe responder {outro:?}")),
         }
     }

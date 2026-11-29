@@ -5,6 +5,7 @@
 use super::{com_alfa, icone, medidas, mono, tempo};
 use crate::app::{AbaDoPainel, Player};
 use crate::paginas::{AbaDaFaixa, abas_da_faixa, rota_do_album, rota_do_artista};
+use crate::remoto::PaginaRemota;
 use crate::ui::medidas::px;
 use biblioteca::TipoSalvo;
 use gpui::{
@@ -215,9 +216,7 @@ impl Player {
         let conteudo = match aba {
             AbaDaFaixa::Letra => self.letra_da_pagina(tocando, cx),
             AbaDaFaixa::Mapa => self.mapa_da_pagina(f, tocando),
-            AbaDaFaixa::Parecidas => {
-                self.aviso_da_pagina("As parecidas chegam quando o provedor mandar o rádio da faixa.")
-            }
+            AbaDaFaixa::Parecidas => self.parecidas_da_pagina(f, cx),
         };
 
         // A capa desfocada atrás do cabeçalho, como no álbum.
@@ -245,6 +244,37 @@ impl Player {
                     ),
             )
             .child(div().px(px(lado)).pb(px(24.0)).flex().flex_col().gap(px(24.0)).child(seletor).child(conteudo))
+    }
+
+    /// As parecidas com a faixa (o rádio dela), com "Tocar rádio" em cima.
+    fn parecidas_da_pagina(&self, f: &Faixa, cx: &mut Context<Self>) -> Div {
+        let item = Item::Faixa(f.clone());
+        let Some(pedido) = crate::paginas::pedido_do_radio(&item) else { return div() };
+        let pagina = self.local.remoto.pagina(&pedido);
+        match pagina.as_deref() {
+            None | Some(PaginaRemota::Carregando) => self.esqueleto_de_linhas(),
+            Some(PaginaRemota::Erro(motivo)) => self.erro_da_pagina(901, motivo, pedido, cx),
+            Some(_) => {
+                let Some(p) = pagina else { return div() };
+                let faixas = self.detalhe(&p).faixas;
+                if faixas.is_empty() {
+                    return self.aviso_da_pagina("O serviço não mandou parecidas com esta música.");
+                }
+                let tocar = self.pilula("faixa-tocar-radio", "icones/radio.svg", "Tocar rádio", true).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.tocar_radio(&item);
+                        cx.notify();
+                    }),
+                );
+                let como = super::paginas::LinhaDeFaixa { album: true, ..Default::default() };
+                div().flex().flex_col().gap(px(12.0)).child(div().flex().child(tocar)).child(self.linhas_de_faixas(
+                    &faixas,
+                    faixas.len(),
+                    como,
+                    cx,
+                ))
+            }
+        }
     }
 
     fn aviso_da_pagina(&self, frase: &'static str) -> Div {
@@ -368,6 +398,7 @@ impl Player {
         };
         let tom = analise.tom.as_ref().map_or_else(|| "—".to_string(), |t| format!("{} ({})", t.nome, t.camelot));
         let bpm = if analise.bpm > 0.0 { format!("{:.0}", analise.bpm) } else { "—".to_string() };
+        let compasso = if analise.bpm > 0.0 { format!("{}/4", analise.compasso) } else { "—".to_string() };
         let mut legenda = div().flex().items_center().gap(px(14.0));
         for (nome, cor) in TRECHOS.iter().zip(cores) {
             legenda = legenda.child(
@@ -391,6 +422,7 @@ impl Player {
                     .gap(px(28.0))
                     .child(dado("BPM", bpm))
                     .child(dado("TOM", tom))
+                    .child(dado("Compasso", compasso))
                     .child(dado("Drops", analise.drops.len().to_string()))
                     .child(dado("Duração", tempo(analise.duracao_s))),
             )

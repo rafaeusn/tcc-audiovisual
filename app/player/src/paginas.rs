@@ -51,11 +51,14 @@ pub fn cartao(item: &Item) -> Cartao {
         },
         Item::Playlist(p) => Cartao {
             titulo: p.titulo.clone(),
-            sub: [p.dono.clone().filter(|s| !s.is_empty()), p.quantas.map(|n| format!("{n} faixas"))]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(", "),
+            sub: [
+                p.dono.clone().filter(|s| !s.is_empty()),
+                p.quantas.map(|n| if p.podcast { format!("{n} episódios") } else { format!("{n} faixas") }),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", "),
             capa: p.capa.clone(),
             redondo: false,
             tipo: TipoSalvo::Playlist,
@@ -194,6 +197,15 @@ impl AbaDaFaixa {
             Self::Mapa => "Mapa",
             Self::Parecidas => "Parecidas",
         }
+    }
+}
+
+/// O pedido do rádio de uma faixa ou de um artista (os outros itens não têm rádio).
+pub fn pedido_do_radio(item: &Item) -> Option<PedidoDePagina> {
+    match item {
+        Item::Faixa(f) => Some(PedidoDePagina::RadioDaFaixa { servico: f.servico.clone(), id: f.id.clone() }),
+        Item::Artista(a) => Some(PedidoDePagina::RadioDoArtista { servico: a.servico.clone(), id: a.id.clone() }),
+        _ => None,
     }
 }
 
@@ -749,6 +761,16 @@ mod testes {
         assert!(!servico_buscando("abc", &respondidos, "abc", "yt"), "o YouTube já respondeu");
         assert!(servico_buscando("abc", &respondidos, "abc", "sp"), "o outro ainda não");
         assert!(servico_buscando("ab", &respondidos, "abc", "yt"), "a resposta é de outro texto");
+    }
+
+    #[test]
+    fn o_radio_e_de_faixa_ou_de_artista() {
+        let f = Item::Faixa(Faixa { servico: "yt".into(), id: "f".into(), ..Faixa::default() });
+        assert_eq!(pedido_do_radio(&f), Some(PedidoDePagina::RadioDaFaixa { servico: "yt".into(), id: "f".into() }));
+        let a = Item::Artista(provedores::Artista { servico: "sp".into(), id: "a".into(), ..Default::default() });
+        assert_eq!(pedido_do_radio(&a), Some(PedidoDePagina::RadioDoArtista { servico: "sp".into(), id: "a".into() }));
+        let al = Item::Album(provedores::Album { servico: "sp".into(), id: "x".into(), ..Default::default() });
+        assert_eq!(pedido_do_radio(&al), None);
     }
 
     #[test]

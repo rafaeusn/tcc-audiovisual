@@ -30,7 +30,7 @@ impl Player {
             .child(self.barra_da_biblioteca(aba, cx));
         // Fora da conta, o convite para entrar fica no alto; o que foi salvo no Player continua embaixo.
         for (k, (s, _)) in self.servicos_no_filtro().iter().enumerate() {
-            if let Some(cartao) = self.cartao_da_conta(s, tudo, 200 + k, cx) {
+            if let Some(cartao) = self.cartao_da_conta(s, tudo, 200 + k, true, cx) {
                 corpo = corpo.child(cartao);
             }
         }

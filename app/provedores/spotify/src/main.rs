@@ -61,6 +61,7 @@ impl Servico for Spotify {
                 Capacidade::Album,
                 Capacidade::Artista,
                 Capacidade::Playlists,
+                Capacidade::Radio,
                 Capacidade::Conta,
                 Capacidade::Biblioteca,
                 Capacidade::TocaSozinho,
@@ -73,7 +74,7 @@ impl Servico for Spotify {
     fn atender(&mut self, pedido: CorpoDoPedido) -> CorpoDaResposta {
         match pedido {
             CorpoDoPedido::Conta => CorpoDaResposta::Conta(self.login.estado()),
-            CorpoDoPedido::Entrar => match self.login.entrar() {
+            CorpoDoPedido::Entrar { .. } => match self.login.entrar() {
                 Ok(()) => CorpoDaResposta::Ok,
                 Err(mensagem) => erro(mensagem),
             },
@@ -104,6 +105,7 @@ impl Servico for Spotify {
             | CorpoDoPedido::Album { .. }
             | CorpoDoPedido::Artista { .. }
             | CorpoDoPedido::Playlist { .. }
+            | CorpoDoPedido::Radio { .. }
             | CorpoDoPedido::Biblioteca => Ok(Box::new(move || pagina(&login, &dados, pedido))),
             outro => Err(outro),
         }
@@ -154,6 +156,7 @@ fn pagina(login: &Login, dados: &dados::Dados, pedido: CorpoDoPedido) -> CorpoDa
         CorpoDoPedido::Artista { artista } => com_detalhe(dados.artista(&artista)),
         CorpoDoPedido::Playlist { playlist } => com_detalhe(dados.playlist(&playlist)),
         CorpoDoPedido::Biblioteca => itens(dados.biblioteca()),
+        CorpoDoPedido::Radio { faixa, artista } => itens(dados.radio(faixa.as_deref(), artista.as_deref())),
         outro => erro(format!("o provedor do Spotify não sabe responder {outro:?}")),
     }
 }
@@ -273,7 +276,11 @@ mod testes {
         servir(entrada.as_bytes(), &mut saida, &mut s).expect("servir");
         let texto = String::from_utf8(saida).expect("utf-8");
         let linhas: Vec<&str> = texto.lines().collect();
-        assert!(linhas[0].contains(r#""busca","inicio","album","artista","playlists","conta""#), "{}", linhas[0]);
+        assert!(
+            linhas[0].contains(r#""busca","inicio","album","artista","playlists","radio","conta""#),
+            "{}",
+            linhas[0]
+        );
         assert!(linhas[0].contains(r##""cor":"#1DB954""##), "{}", linhas[0]);
         assert_eq!(linhas[1], r#"{"id":2,"resposta":"conta","situacao":"fora"}"#);
     }

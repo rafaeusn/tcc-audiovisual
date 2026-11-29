@@ -23,6 +23,10 @@ const PRAZO_DA_SESSAO: Duration = Duration::from_secs(30);
 const PRAZO_DO_ACESSO: Duration = Duration::from_secs(8);
 /// Quantas consultas ao mesmo tempo.
 const PEDIDOS_POR_VEZ: usize = 6;
+/// Quantas faixas do rádio (a estação manda até 50).
+const FAIXAS_DO_RADIO: usize = 50;
+/// Os metadados das faixas do rádio, quantos pedidos por vez.
+const METADADOS_POR_VEZ: usize = 10;
 /// Quanto esperar o plano (o atributo `type`, que chega logo depois de entrar) e o nome do perfil.
 const PRAZO_DO_PERFIL: Duration = Duration::from_secs(5);
 /// A frase para a porta do retorno ocupada, com o programa que a usa quando dá para saber.
@@ -188,6 +192,74 @@ impl Consultas for PelaSessao {
         let falha = respostas.iter().find_map(|r| r.as_ref().err().cloned()).unwrap_or(Falha::Prazo);
         respostas.resize_with(pedidos.len(), || Err(falha.clone()));
         respostas
+    }
+
+    fn estacao(&self, semente: &str, ate: Instant) -> Result<Vec<provedores::Faixa>, crate::pathfinder::Falha> {
+        use crate::pathfinder::Falha;
+        use librespot_core::SpotifyUri;
+        use librespot_metadata::{Metadata, Track};
+        let sessao = self.real.sessao().filter(|s| !s.is_invalid()).ok_or(Falha::Sessao)?;
+        let tipo_e_id = semente.strip_prefix("spotify:").ok_or_else(|| Falha::Resposta("semente estranha".into()))?;
+        let uri = format!("spotify:station:{tipo_e_id}");
+        let contexto = self.real.rt.block_on(async {
+            match tokio::time::timeout_at(ate.into(), sessao.spclient().get_context(&uri)).await {
+                Ok(Ok(c)) => Ok(c),
+                Ok(Err(e)) => Err(Falha::Resposta(format!("a estação não veio: {e}"))),
+                Err(_) => Err(Falha::Prazo),
+            }
+        })?;
+        let uris: Vec<SpotifyUri> = contexto
+            .pages
+            .iter()
+            .flat_map(|p| p.tracks.iter().filter_map(|t| t.uri.as_deref()))
+            .filter_map(|u| SpotifyUri::from_uri(u).ok())
+            .filter(|u| matches!(u, SpotifyUri::Track { .. }))
+            .take(FAIXAS_DO_RADIO)
+            .collect();
+        // Os metadados de cada faixa, METADADOS_POR_VEZ por vez, na ordem da estação. A que não chega fica de fora.
+        let faixas = self.real.rt.block_on(async {
+            let mut prontas = Vec::with_capacity(uris.len());
+            for leva in uris.chunks(METADADOS_POR_VEZ) {
+                let tarefas: Vec<_> = leva
+                    .iter()
+                    .map(|u| {
+                        let (sessao, u) = (sessao.clone(), u.clone());
+                        tokio::spawn(async move { Track::get(&sessao, &u).await })
+                    })
+                    .collect();
+                for tarefa in tarefas {
+                    match tokio::time::timeout_at(ate.into(), tarefa).await {
+                        Ok(Ok(Ok(t))) => prontas.extend(crate::conversao::faixa_dos_metadados(metadados(&t))),
+                        Ok(_) => {}
+                        Err(_) => return prontas,
+                    }
+                }
+            }
+            prontas
+        });
+        Ok(faixas)
+    }
+}
+
+/// O que interessa dos metadados de uma faixa.
+fn metadados(t: &librespot_metadata::Track) -> crate::conversao::Metadados {
+    use librespot_metadata::image::ImageSize;
+    let id_de = |u: &librespot_core::SpotifyUri| u.to_id().unwrap_or_default();
+    // A capa grande (640 px), senão a padrão, senão a que vier.
+    let grau = |s: ImageSize| match s {
+        ImageSize::LARGE => 0,
+        ImageSize::DEFAULT => 1,
+        _ => 2,
+    };
+    let capa = t.album.covers.iter().min_by_key(|i| grau(i.size)).and_then(|i| i.id.to_base16().ok());
+    crate::conversao::Metadados {
+        id: id_de(&t.id),
+        titulo: t.name.clone(),
+        artistas: t.artists.iter().map(|a| (id_de(&a.id), a.name.clone())).collect(),
+        album: (!t.album.name.is_empty()).then(|| (id_de(&t.album.id), t.album.name.clone())),
+        duracao_ms: t.duration,
+        capa,
+        isrc: t.external_ids.iter().find(|e| e.external_type.eq_ignore_ascii_case("isrc")).map(|e| e.id.clone()),
     }
 }
 

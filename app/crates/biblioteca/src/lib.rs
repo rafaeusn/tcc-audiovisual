@@ -33,6 +33,18 @@ pub struct Remota {
     pub artistas_ids: Vec<String>,
 }
 
+/// O que o reconhecimento pelo som disse de um arquivo sem etiqueta (fase 2, parte 4). Fica no acervo, e não no
+/// arquivo: as músicas da pessoa não são reescritas.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Etiqueta {
+    pub titulo: String,
+    pub artista: String,
+    pub album: String,
+    pub isrc: Option<String>,
+    /// O endereço da capa.
+    pub capa: Option<String>,
+}
+
 /// Uma música do acervo, ou uma faixa de provedor (com `remota`). Na faixa de provedor, `caminho` não é um
 /// arquivo: é a chave `servico:id`, que a identifica na fila, na pré-análise e no resto do app.
 #[derive(Clone, Debug, Default, PartialEq)]

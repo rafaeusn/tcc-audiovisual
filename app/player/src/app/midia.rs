@@ -86,7 +86,7 @@ impl Player {
                 }
             }
         } else if r.conf_batida > 0.15 && r.gate > 0.5 && r.fase_batida < self.fase_anterior - 0.5 {
-            self.batida = (self.batida + 1) % 4;
+            self.batida = (self.batida + 1) % usize::from(self.tempos_no_compasso.max(1));
             // Pulso só no primeiro tempo, e nunca no modo seguro.
             if self.batida == 0 && !self.ajustes.modo_seguro {
                 self.pulso_compasso = 1.0;
@@ -250,7 +250,7 @@ impl Player {
         // O impulso do ao vivo deste quadro (o motor recomeça do zero quando a captura reabre: nunca negativo).
         let delta_vivo = (self.retrato.impulso_total - self.impulso_vivo).max(0.0);
         self.impulso_vivo = self.retrato.impulso_total;
-        let analise = if self.origem_local { self.local.analise_atual() } else { None };
+        let analise = self.analise_em_uso();
         let chave = analise.as_ref().map(|a| Arc::as_ptr(a) as usize);
         if chave != self.mapa_da_analise {
             match &analise {
@@ -260,11 +260,13 @@ impl Player {
             }
             self.mapa_da_analise = chave;
         }
-        match analise.filter(|_| self.local.situacao.tocando) {
-            Some(a) => {
-                // O instante que está sendo ouvido: a posição entregue à placa, menos a latência da saída.
-                const LATENCIA_S: f64 = 0.02;
-                let t = (self.local.situacao.posicao_s - LATENCIA_S).max(0.0);
+        let tocando = if self.origem_local {
+            self.local.situacao.tocando
+        } else {
+            self.outro.tocando || (self.outro.faixa.is_none() && self.retrato.gate > 0.5)
+        };
+        match analise.zip(self.tempo_da_analise()).filter(|_| tocando) {
+            Some((a, t)) => {
                 let q = self.condutor.conduzir(&a, dt, t, 1.0);
                 let r = &mut self.retrato;
                 r.energia = q.energia;
@@ -283,14 +285,87 @@ impl Player {
                 }
                 self.impulso_saida += f64::from(q.impulso);
                 self.compasso_da_analise = q.tempo_do_compasso;
+                self.tempos_no_compasso = q.tempos_no_compasso;
             }
             None => {
                 self.condutor.reiniciar();
                 self.impulso_saida += delta_vivo;
                 self.compasso_da_analise = None;
+                self.tempos_no_compasso = 4;
             }
         }
         self.retrato.impulso_total = self.impulso_saida;
+    }
+
+    /// A pré-análise que conduz o visual agora: a da música local, ou a da música de outro app quando o modo preciso
+    /// está alinhado.
+    pub(crate) fn analise_em_uso(&self) -> Option<Arc<preanalise::Analise>> {
+        if self.origem_local {
+            self.local.analise_atual()
+        } else if self.preciso.alinhado() {
+            self.local.analise_de_fora()
+        } else {
+            None
+        }
+    }
+
+    /// O modo preciso está conduzindo o visual (a música de outro app, alinhada).
+    pub(crate) fn preciso_alinhado(&self) -> bool {
+        !self.origem_local && self.preciso.alinhado() && self.local.analise_de_fora().is_some()
+    }
+
+    /// O instante da música na linha do tempo da análise em uso.
+    pub(crate) fn tempo_da_analise(&self) -> Option<f64> {
+        if self.origem_local {
+            // O instante que está sendo ouvido: a posição entregue à placa, menos a latência da saída.
+            const LATENCIA_S: f64 = 0.02;
+            Some((self.local.situacao.posicao_s - LATENCIA_S).max(0.0))
+        } else {
+            // O relógio do modo preciso já está no som que se ouve (alinhado à captura).
+            self.preciso.instante(Instant::now())
+        }
+    }
+
+    /// O modo preciso: com outro app tocando, a música dele é casada num serviço, analisada e alinhada ao som ao vivo.
+    pub(super) fn seguir_de_fora(&mut self) {
+        use crate::reconhecedor::{e_a_mesma, faixa_reconhecida, posicao_agora};
+        let agora = Instant::now();
+        let duracao = self.outro.posicao.map_or(0.0, |p| p.duracao_s);
+        let reconhecida = self.reconhecedor.reconhecida();
+        // O app não diz o que toca: vale a música reconhecida pelo som, com o ponto que o Shazam deu.
+        let faixa = match (&self.outro.faixa, reconhecida) {
+            (Some(f), _) => Some(f.clone()),
+            (None, Some((r, _))) => Some(faixa_reconhecida(r)),
+            (None, None) => None,
+        };
+        let mut de_fora = (!self.origem_local && self.ajustes.escuta_precisa)
+            .then(|| faixa.as_ref().and_then(|f| crate::preciso::musica_de_fora(f, duracao)))
+            .flatten();
+        // A reconhecida é a mesma que o app diz: o ISRC dela vai junto (o Match casa por ele).
+        if let (Some(m), Some(f), Some((r, _))) = (de_fora.as_mut(), &faixa, reconhecida)
+            && e_a_mesma(f, r)
+            && let Some(remota) = m.remota.as_mut()
+        {
+            remota.isrc.clone_from(&r.isrc);
+        }
+        let posicao_reconhecida =
+            reconhecida.filter(|_| self.outro.faixa.is_none()).and_then(|(r, fim)| posicao_agora(r, fim, agora));
+        self.preciso.trocar_faixa(de_fora.as_ref().map(|m| m.caminho.clone()));
+        let ligado = de_fora.is_some();
+        self.local.ouvir_de_fora(de_fora);
+        let analise = if ligado { self.local.analise_de_fora() } else { None };
+        // Sem a duração, o app não informa a posição de verdade (o relógio dele fica parado em zero).
+        let posicao = self
+            .outro
+            .posicao
+            .filter(|p| p.duracao_s > 1.0)
+            .map(|p| p.agora(self.outro.tocando))
+            .or(posicao_reconhecida);
+        // A reconhecida toca enquanto há som (o app não diz se está pausado).
+        let tocando = if self.outro.faixa.is_some() { self.outro.tocando } else { self.retrato.gate > 0.5 };
+        let entrada = crate::preciso::Entrada { agora, tocando, posicao_s: posicao, analise: analise.as_ref() };
+        let escuta = &self.escuta;
+        self.preciso.passo(&entrada, || escuta.fluxo_recente());
     }
 
     /// Lê o "tocando agora" dos outros apps quando ele muda. A sessão do próprio Player (a música local

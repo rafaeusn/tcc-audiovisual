@@ -89,12 +89,17 @@ impl Default for Buscador {
 
 impl Buscador {
     pub fn novo() -> Self {
-        let agente = ureq::AgentBuilder::new()
+        let mut construtor = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(5))
             .timeout(Duration::from_secs(8))
-            .user_agent(concat!("Player-Escuta/", env!("CARGO_PKG_VERSION")))
-            .build();
-        Self { agente, guardadas: HashMap::new() }
+            .user_agent(concat!("Player-Escuta/", env!("CARGO_PKG_VERSION")));
+        // O ureq sem as funções padrão não tem TLS próprio: sem o conector do Windows, todo pedido HTTPS falha com
+        // "no TLS backend is configured" (a capa do Discord nunca vinha).
+        match native_tls::TlsConnector::new() {
+            Ok(tls) => construtor = construtor.tls_connector(std::sync::Arc::new(tls)),
+            Err(e) => log::warn!("sem TLS para buscar as capas: {e}"),
+        }
+        Self { agente: construtor.build(), guardadas: HashMap::new() }
     }
 
     /// A capa já buscada desta música: `Some(Some(..))` achou, `Some(None)` buscou e não achou, `None` ainda não
@@ -128,7 +133,7 @@ impl Buscador {
             .query("q", &consulta)
             .query("limit", "10")
             .call()
-            .map_err(|e| log::debug!("capa não buscada: {e}"))
+            .map_err(|e| log::warn!("capa não buscada: {e}"))
             .ok()?;
         let corpo = resposta.into_string().map_err(|e| log::debug!("capa ilegível: {e}")).ok()?;
         let json: serde_json::Value =
@@ -177,6 +182,23 @@ fn codificar(texto: &str) -> String {
 #[allow(clippy::expect_used)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn o_buscador_sabe_falar_https() {
+        // Um servidor neste PC que aceita a conexão e fecha: o pedido chega à conversa do TLS e falha nela, e não por
+        // falta de TLS (era o que acontecia, e a capa do Discord nunca vinha).
+        let servidor = std::net::TcpListener::bind("127.0.0.1:0").expect("porta");
+        let porta = servidor.local_addr().expect("endereço").port();
+        std::thread::spawn(move || {
+            if let Ok((conexao, _)) = servidor.accept() {
+                drop(conexao);
+            }
+        });
+        let b = Buscador::novo();
+        let erro =
+            b.agente.get(&format!("https://127.0.0.1:{porta}/")).call().expect_err("sem servidor TLS").to_string();
+        assert!(!erro.contains("TLS backend"), "{erro}");
+    }
 
     fn faixa(titulo: &str, artista: &str) -> Faixa {
         Faixa { titulo: titulo.into(), artista: artista.into(), album: String::new() }

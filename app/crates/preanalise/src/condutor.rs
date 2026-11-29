@@ -26,6 +26,8 @@ pub struct Conducao {
     pub impulso: f32,
     /// Em que tempo do compasso estamos (0 = o tempo forte), quando a música tem batida.
     pub tempo_do_compasso: Option<u8>,
+    /// Quantos tempos tem o compasso (3 ou 4).
+    pub tempos_no_compasso: u8,
 }
 
 #[derive(Default)]
@@ -67,6 +69,8 @@ impl Condutor {
     /// Um quadro. `t` é o instante da música que está soando agora; `porta` é 1 com som e 0 em silêncio.
     pub fn conduzir(&mut self, a: &Analise, dt: f32, t: f64, porta: f32) -> Conducao {
         let ema = |v: f32, x: f32, tau: f32| v + (x - v) * (1.0 - (-dt / tau).exp());
+        // Uma análise sem compasso (zero) conta como 4/4.
+        let tempos = if a.compasso < 2 { 4 } else { usize::from(a.compasso.min(12)) };
         if !self.iniciado {
             // Começa no ponto certo, sem a subida lenta do zero.
             self.energia = a.curva_em(&a.energia, t);
@@ -88,7 +92,7 @@ impl Condutor {
             self.b = primeiro_depois(|i| batidas[i].t, batidas.len(), t);
             self.o = primeiro_depois(|i| ataques[i].t, ataques.len(), t);
             self.d = primeiro_depois(|i| drops[i].t, drops.len(), t);
-            self.ultimo_forte = (self.b.saturating_sub(4)..self.b).rev().find(|&i| batidas[i].forte);
+            self.ultimo_forte = (self.b.saturating_sub(tempos)..self.b).rev().find(|&i| batidas[i].forte);
         } else {
             let energia = self.energia;
             let mut disparar = |amp: f32, pulso: &mut f32| {
@@ -159,11 +163,12 @@ impl Condutor {
             outro => outro,
         };
         let tempo_do_compasso = match self.ultimo_forte {
-            Some(f) if i > f && a.clareza_da_batida > 0.3 => Some(((i - 1 - f) % 4) as u8),
+            Some(f) if i > f && a.clareza_da_batida > 0.3 => Some(((i - 1 - f) % tempos) as u8),
             _ => None,
         };
         Conducao {
             tempo_do_compasso,
+            tempos_no_compasso: tempos as u8,
             energia: self.energia,
             volume: self.volume,
             atividade: self.atividade,
@@ -239,5 +244,31 @@ mod testes {
         // Em silêncio (porta fechada), nada dispara.
         let q = c.conduzir(&a, 0.6, 15.6, 0.0);
         assert_eq!(q.impulso, 0.0);
+    }
+
+    #[test]
+    fn valsa_conta_tres_tempos() {
+        let mut a = analise();
+        a.clareza_da_batida = 1.0;
+        a.compasso = 3;
+        a.batidas = (0..40).map(|i| Batida { t: f64::from(i) * 0.5, forca: 1.0, forte: i % 3 == 0 }).collect();
+        let mut c = Condutor::default();
+        let mut tempos = Vec::new();
+        let mut t = 0.1;
+        while t < 6.0 {
+            let q = c.conduzir(&a, 1.0 / 60.0, t, 1.0);
+            assert_eq!(q.tempos_no_compasso, 3);
+            if tempos.last() != Some(&q.tempo_do_compasso) {
+                tempos.push(q.tempo_do_compasso);
+            }
+            t += 1.0 / 60.0;
+        }
+        // O primeiro tempo forte em 0 s; depois 0, 1, 2, 0, 1, 2...
+        let contados: Vec<u8> = tempos.into_iter().flatten().collect();
+        assert!(contados.len() >= 9, "{contados:?}");
+        assert!(contados.windows(2).all(|w| w[1] == (w[0] + 1) % 3), "{contados:?}");
+        // Sem compasso na análise (zero), conta 4.
+        a.compasso = 0;
+        assert_eq!(Condutor::default().conduzir(&a, 1.0 / 60.0, 2.1, 1.0).tempos_no_compasso, 4);
     }
 }

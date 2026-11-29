@@ -87,7 +87,7 @@ fn programa_que_nao_existe_da_erro() {
 fn endereco_vem_do_argumento() {
     let p = abrir_com(&["--url".into(), "http://127.0.0.1:9/".into()]);
     match p.resolver("2", PRAZO).expect("fonte") {
-        Fonte::Endereco { url, formato, duracao_s, cabecalhos } => {
+        Fonte::Endereco { url, formato, duracao_s, cabecalhos, .. } => {
             assert_eq!(url, "http://127.0.0.1:9/2");
             assert_eq!(formato.as_deref(), Some("wav"));
             assert_eq!(duracao_s, Some(5.0));

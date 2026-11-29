@@ -5,9 +5,10 @@
 //! o caminho dos arquivos, na ordem escolhida. Uma playlist também guarda faixas de serviço (YouTube Music...): a
 //! chave delas (`servico:id`) vai no lugar do caminho, e o que mostrar delas fica em `faixas_remotas`.
 
-use crate::{Filtro, Grupo, Musica, Origem, Playlist, Remota, Salvo, TipoSalvo, normalizar};
+use crate::{Etiqueta, Filtro, Grupo, Musica, Origem, Playlist, Remota, Salvo, TipoSalvo, normalizar};
 use nucleo::{Erro, Resultado};
 use rusqlite::{Connection, params};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Quantos recentes ficam guardados.
@@ -31,6 +32,16 @@ fn chave_de_igual(m: &Musica, caminho: &str) -> String {
     let segundos = if m.duracao_s.is_finite() { m.duracao_s.round() as i64 } else { 0 };
     let nome = normalizar(&format!("{} {}", m.titulo, m.artista));
     if segundos <= 0 || nome.is_empty() { format!("arquivo:{caminho}") } else { format!("{nome}|{segundos}") }
+}
+
+/// A música com o que o reconhecimento disse (o álbum da etiqueta do arquivo fica, se havia).
+fn com_etiqueta(m: &Musica, e: &Etiqueta) -> Musica {
+    Musica {
+        titulo: e.titulo.clone(),
+        artista: e.artista.clone(),
+        album: if m.album.is_empty() { e.album.clone() } else { m.album.clone() },
+        ..m.clone()
+    }
 }
 
 /// Um salvo lido do banco (`None` quando o tipo é desconhecido).
@@ -243,6 +254,15 @@ impl Acervo {
                  fixado  INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (servico, tipo, id)
              );
+             CREATE TABLE IF NOT EXISTS etiquetas (
+                 caminho TEXT PRIMARY KEY,
+                 achou   INTEGER NOT NULL,
+                 titulo  TEXT NOT NULL,
+                 artista TEXT NOT NULL,
+                 album   TEXT NOT NULL,
+                 isrc    TEXT,
+                 capa    TEXT
+             );
              CREATE TABLE IF NOT EXISTS recentes (
                  servico TEXT NOT NULL,
                  tipo    TEXT NOT NULL,
@@ -280,6 +300,8 @@ impl Acervo {
     /// estão mais lá saem. Tudo de uma vez, para a lista nunca aparecer pela metade.
     pub fn guardar_varredura(&mut self, pasta: &Path, musicas: &[Musica]) -> Resultado<()> {
         let p = texto(pasta);
+        // O que o reconhecimento já disse dos arquivos sem etiqueta volta junto (a varredura relê só os arquivos).
+        let etiquetas = self.etiquetas()?;
         let tx = self.con.transaction().map_err(erro)?;
         tx.execute("DELETE FROM faixas WHERE pasta = ?1", params![p]).map_err(erro)?;
         {
@@ -291,6 +313,11 @@ impl Acervo {
                 )
                 .map_err(erro)?;
             for m in musicas {
+                let reconhecida = etiquetas.get(&texto(&m.caminho)).filter(|_| m.artista.is_empty());
+                let m = &match reconhecida {
+                    Some(e) => com_etiqueta(m, e),
+                    None => m.clone(),
+                };
                 let busca = normalizar(&format!("{} {} {}", m.titulo, m.artista, m.album));
                 let duracao = if m.duracao_s.is_finite() { m.duracao_s.max(0.0) } else { 0.0 };
                 let caminho = texto(&m.caminho);
@@ -303,6 +330,99 @@ impl Acervo {
             }
         }
         tx.commit().map_err(erro)
+    }
+
+    /// As etiquetas reconhecidas (só as que acharam a música), pelo caminho.
+    fn etiquetas(&self) -> Resultado<HashMap<String, Etiqueta>> {
+        let mut c = self
+            .con
+            .prepare("SELECT caminho, titulo, artista, album, isrc, capa FROM etiquetas WHERE achou = 1")
+            .map_err(erro)?;
+        let linhas = c
+            .query_map([], |l| {
+                let e = Etiqueta {
+                    titulo: l.get(1)?,
+                    artista: l.get(2)?,
+                    album: l.get(3)?,
+                    isrc: l.get(4)?,
+                    capa: l.get(5)?,
+                };
+                Ok((l.get::<_, String>(0)?, e))
+            })
+            .map_err(erro)?;
+        linhas.collect::<Result<_, _>>().map_err(erro)
+    }
+
+    /// Arquivos sem artista na etiqueta que o reconhecimento ainda não tentou ("Artista desconhecido").
+    pub fn sem_etiqueta(&self, limite: u32) -> Resultado<Vec<PathBuf>> {
+        let mut c = self
+            .con
+            .prepare(
+                "SELECT DISTINCT f.caminho FROM faixas f LEFT JOIN etiquetas e ON e.caminho = f.caminho
+                 WHERE f.artista = '' AND e.caminho IS NULL ORDER BY f.caminho LIMIT ?1",
+            )
+            .map_err(erro)?;
+        let linhas = c.query_map(params![limite], |l| l.get::<_, String>(0)).map_err(erro)?;
+        linhas.map(|l| l.map(PathBuf::from)).collect::<Result<_, _>>().map_err(erro)
+    }
+
+    /// Guarda o que o reconhecimento disse de um arquivo (`None`: não achou, e não tenta de novo) e já aplica nas
+    /// faixas dele que continuam sem artista.
+    pub fn guardar_etiqueta(&mut self, caminho: &Path, etiqueta: Option<&Etiqueta>) -> Resultado<()> {
+        let c = texto(caminho);
+        let vazia = Etiqueta::default();
+        let e = etiqueta.unwrap_or(&vazia);
+        let tx = self.con.transaction().map_err(erro)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO etiquetas (caminho, achou, titulo, artista, album, isrc, capa)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![c, etiqueta.is_some(), e.titulo, e.artista, e.album, e.isrc, e.capa],
+        )
+        .map_err(erro)?;
+        if let Some(e) = etiqueta {
+            let faixas: Vec<(String, Musica)> = {
+                let mut q = tx
+                    .prepare(
+                        "SELECT pasta, titulo, artista, album, duracao_s FROM faixas WHERE caminho = ?1 AND artista = ''",
+                    )
+                    .map_err(erro)?;
+                let linhas = q
+                    .query_map(params![c], |l| {
+                        let m = Musica {
+                            caminho: caminho.to_path_buf(),
+                            titulo: l.get(1)?,
+                            artista: l.get(2)?,
+                            album: l.get(3)?,
+                            duracao_s: l.get(4)?,
+                            ..Default::default()
+                        };
+                        Ok((l.get::<_, String>(0)?, m))
+                    })
+                    .map_err(erro)?;
+                linhas.collect::<Result<_, _>>().map_err(erro)?
+            };
+            for (pasta, m) in faixas {
+                let m = com_etiqueta(&m, e);
+                let busca = normalizar(&format!("{} {} {}", m.titulo, m.artista, m.album));
+                tx.execute(
+                    "UPDATE faixas SET titulo = ?3, artista = ?4, album = ?5, busca = ?6, igual = ?7
+                     WHERE caminho = ?1 AND pasta = ?2",
+                    params![c, pasta, m.titulo, m.artista, m.album, busca, chave_de_igual(&m, &c)],
+                )
+                .map_err(erro)?;
+            }
+        }
+        tx.commit().map_err(erro)
+    }
+
+    /// O endereço da capa reconhecida de um arquivo, se há.
+    pub fn capa_reconhecida(&self, caminho: &Path) -> Option<String> {
+        self.con
+            .query_row("SELECT capa FROM etiquetas WHERE caminho = ?1 AND achou = 1", params![texto(caminho)], |l| {
+                l.get(0)
+            })
+            .ok()
+            .flatten()
     }
 
     /// Todos os arquivos do acervo, cada um uma vez (para a pré-análise percorrer).
@@ -711,6 +831,44 @@ mod testes {
 
     fn titulos(a: &Acervo, f: &Filtro) -> Vec<String> {
         a.buscar(f, 100).expect("buscar").into_iter().map(|m| m.titulo).collect()
+    }
+
+    #[test]
+    fn a_etiqueta_reconhecida_vale_e_volta_na_varredura() {
+        let mut a = Acervo::em_memoria().expect("acervo");
+        let pasta = Path::new("C:/m");
+        a.adicionar_pasta(pasta).expect("pasta");
+        let arquivo = |nome: &str, artista: &str| Musica {
+            caminho: pasta.join(nome),
+            titulo: nome.trim_end_matches(".mp3").into(),
+            artista: artista.into(),
+            duracao_s: 200.0,
+            ..Default::default()
+        };
+        let varredura = [arquivo("faixa 01.mp3", ""), arquivo("faixa 02.mp3", ""), arquivo("Farol.mp3", "Lume")];
+        a.guardar_varredura(pasta, &varredura).expect("guardar");
+        let sem = a.sem_etiqueta(10).expect("sem etiqueta");
+        assert_eq!(sem, vec![pasta.join("faixa 01.mp3"), pasta.join("faixa 02.mp3")], "só as sem artista");
+        let e = Etiqueta {
+            titulo: "Blinding Lights".into(),
+            artista: "The Weeknd".into(),
+            album: "After Hours".into(),
+            isrc: Some("USUG11904206".into()),
+            capa: Some("https://capa".into()),
+        };
+        a.guardar_etiqueta(&pasta.join("faixa 01.mp3"), Some(&e)).expect("guardar etiqueta");
+        a.guardar_etiqueta(&pasta.join("faixa 02.mp3"), None).expect("não achou");
+        assert!(a.sem_etiqueta(10).expect("sem etiqueta").is_empty(), "a que não achou não volta para a fila");
+        let busca = |t: &str| Filtro { consulta: t.into(), ..Default::default() };
+        let achada = a.buscar(&busca("weeknd"), 10).expect("buscar");
+        assert_eq!(achada.len(), 1, "a busca acha pelo nome reconhecido");
+        assert_eq!((achada[0].titulo.as_str(), achada[0].album.as_str()), ("Blinding Lights", "After Hours"));
+        assert_eq!(a.capa_reconhecida(&pasta.join("faixa 01.mp3")).as_deref(), Some("https://capa"));
+        assert_eq!(a.capa_reconhecida(&pasta.join("faixa 02.mp3")), None);
+        // Varrer de novo relê os arquivos sem etiqueta: o reconhecido volta.
+        a.guardar_varredura(pasta, &varredura).expect("varrer de novo");
+        assert_eq!(titulos(&a, &busca("blinding")), ["Blinding Lights"]);
+        assert_eq!(titulos(&a, &busca("faixa")), ["faixa 02"]);
     }
 
     #[test]

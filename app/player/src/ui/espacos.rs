@@ -121,7 +121,13 @@ impl Player {
     }
 
     fn pedir_pagina_aberta(&mut self) {
-        if let Some(pedido) = self.nav.atual().and_then(crate::paginas::pedido_da_rota) {
+        if let Some(Rota::Faixa(item)) = self.nav.atual()
+            && self.aba_da_faixa == crate::paginas::AbaDaFaixa::Parecidas
+            && self.sabe(item.servico(), provedores::Capacidade::Radio)
+            && let Some(pedido) = crate::paginas::pedido_do_radio(item)
+        {
+            self.local.remoto.abrir_pagina(pedido);
+        } else if let Some(pedido) = self.nav.atual().and_then(crate::paginas::pedido_da_rota) {
             self.local.remoto.abrir_pagina(pedido);
         } else if self.nav.atual() == Some(&Rota::Inicio) {
             for (servico, _) in self.servicos_no_filtro() {

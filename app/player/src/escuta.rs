@@ -10,6 +10,7 @@
 
 use analise::{FFT_PRINCIPAL, Motor, PASSO, Retrato};
 use audio::{Anel, Captura, CapturaDeApp, Derivacao, Panorama, TAXA_DE_APP, nome_da_saida_padrao};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
@@ -74,8 +75,22 @@ impl Captando {
     }
 }
 
+/// O fluxo ao vivo (grave e agudo) com o instante de cada passo, guardado por [`GUARDA_DO_FLUXO`].
+type Historico = Arc<Mutex<VecDeque<(Instant, [f32; 2])>>>;
+
+/// Os últimos [`reconhecer::SEGUNDOS`] de som a 16 kHz (o reconhecimento lê) e o instante da amostra mais nova.
+#[derive(Default)]
+struct Gravacao {
+    som: VecDeque<f32>,
+    em: Option<Instant>,
+}
+
+const GRAVACAO: usize = reconhecer::TAXA as usize * reconhecer::SEGUNDOS;
+
 pub struct Escuta {
     retrato: Arc<Mutex<Retrato>>,
+    fluxo: Historico,
+    gravacao: Arc<Mutex<Gravacao>>,
     situacao: Arc<Mutex<Situacao>>,
     fonte: Arc<Mutex<Fonte>>,
     /// Os apps (executáveis) que têm som aberto agora, para a pessoa escolher.
@@ -113,6 +128,8 @@ impl LeitorDeRetrato {
 /// O que a thread da escuta divide com o resto do app.
 struct Ligacao {
     retrato: Arc<Mutex<Retrato>>,
+    fluxo: Historico,
+    gravacao: Arc<Mutex<Gravacao>>,
     situacao: Arc<Mutex<Situacao>>,
     fonte: Arc<Mutex<Fonte>>,
     apps: Arc<Mutex<Vec<String>>>,
@@ -127,6 +144,8 @@ impl Escuta {
 
     pub fn iniciar(fonte: Fonte) -> Self {
         let retrato = Arc::new(Mutex::new(Retrato::default()));
+        let fluxo = Arc::new(Mutex::new(VecDeque::new()));
+        let gravacao = Arc::new(Mutex::new(Gravacao::default()));
         let situacao = Arc::new(Mutex::new(Situacao::Iniciando));
         let fonte = Arc::new(Mutex::new(fonte));
         let apps = Arc::new(Mutex::new(Vec::new()));
@@ -135,6 +154,8 @@ impl Escuta {
         let ligacao = Ligacao {
             do_player: do_player.clone(),
             retrato: retrato.clone(),
+            fluxo: fluxo.clone(),
+            gravacao: gravacao.clone(),
             situacao: situacao.clone(),
             fonte: fonte.clone(),
             apps: apps.clone(),
@@ -148,7 +169,7 @@ impl Escuta {
                 None
             }
         };
-        Self { retrato, situacao, fonte, apps, do_player, parar, fio }
+        Self { retrato, fluxo, gravacao, situacao, fonte, apps, do_player, parar, fio }
     }
 
     /// De onde vem a música do próprio Player ([`Fonte::Proprio`], [`Fonte::DoPlayer`]).
@@ -162,6 +183,30 @@ impl Escuta {
 
     pub fn situacao(&self) -> Situacao {
         ler(&self.situacao)
+    }
+
+    /// O fluxo espectral (grave e agudo) dos últimos [`GUARDA_DO_FLUXO`], com o instante de cada passo (o modo
+    /// preciso alinha a pré-análise com ele).
+    /// Os últimos 12 s de som a 16 kHz, para reconhecer, e o instante em que a amostra mais nova chegou (`None` se a
+    /// escuta ainda não ouviu 12 s).
+    pub fn trecho_para_reconhecer(&self) -> Option<(Vec<f32>, Instant)> {
+        let g = match self.gravacao.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        (g.som.len() >= GRAVACAO).then(|| (g.som.iter().copied().collect(), g.em)).and_then(|(s, em)| Some((s, em?)))
+    }
+
+    pub fn fluxo_recente(&self) -> Vec<(Instant, [f32; 2])> {
+        match self.fluxo.lock() {
+            Ok(g) => g.iter().copied().collect(),
+            Err(p) => p.into_inner().iter().copied().collect(),
+        }
+    }
+
+    /// A escuta está ouvindo a música do próprio Player (o tocador daqui ou o Soloist), e não outro app.
+    pub fn ouvindo_o_player(&self) -> bool {
+        matches!(ler(&self.fonte), Fonte::Proprio | Fonte::DoPlayer(_))
     }
 
     /// Muda o que o Modo Escuta ouve. A troca acontece em poucos milissegundos, na thread da escuta.
@@ -194,13 +239,61 @@ fn nome_da_fonte(fonte: &Fonte) -> String {
     }
 }
 
+/// Passa o som novo do anel para a gravação de 16 kHz. `gravado` é (o total do anel já lido, de que anel, de que taxa,
+/// o conversor): outro anel ou outra taxa recomeçam a conversão.
+fn gravar(
+    gravacao: &Mutex<Gravacao>,
+    anel: &Anel,
+    total: u64,
+    taxa: u32,
+    gravado: &mut (u64, usize, u32, reconhecer::ParaDezesseis),
+    novas: &mut [f32],
+    agora: Instant,
+) {
+    let id = std::ptr::from_ref(anel) as usize;
+    if gravado.1 != id || gravado.2 != taxa || total < gravado.0 {
+        *gravado = (total, id, taxa, reconhecer::ParaDezesseis::novo(taxa));
+        return;
+    }
+    let quantas = ((total - gravado.0) as usize).min(novas.len()).min(anel.capacidade());
+    gravado.0 = total;
+    if quantas == 0 {
+        return;
+    }
+    let pedaco = &mut novas[..quantas];
+    anel.ultimas(pedaco);
+    let mut g = match gravacao.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    gravado.3.empurrar(pedaco, |v| g.som.push_back(v));
+    while g.som.len() > GRAVACAO {
+        g.som.pop_front();
+    }
+    g.em = Some(agora);
+}
+
+/// Quanto do fluxo ao vivo fica guardado: a janela do alinhamento e uma folga.
+pub const GUARDA_DO_FLUXO: Duration = Duration::from_secs(12);
+
+fn guardar_fluxo(fluxo: &Mutex<VecDeque<(Instant, [f32; 2])>>, agora: Instant, valor: [f32; 2]) {
+    let mut g = match fluxo.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    g.push_back((agora, valor));
+    while g.front().is_some_and(|(t, _)| agora.duration_since(*t) > GUARDA_DO_FLUXO) {
+        g.pop_front();
+    }
+}
+
 fn rodar(l: &Ligacao) {
     let (retrato, situacao, parar) = (&*l.retrato, &*l.situacao, &*l.parar);
     // Menos de meio segundo de som a 48 kHz: o bastante para a análise, nada que valha a pena guardar.
     let anel = Arc::new(Anel::new(16384));
     let mut captura: Option<Captando> = None;
     let mut motor = Motor::new(48000.0);
-    let mut taxa = 48000u32;
+    let taxa = std::cell::Cell::new(48000u32);
     let mut amostras = vec![0.0f32; FFT_PRINCIPAL];
     let passo = Duration::from_secs_f32(PASSO);
 
@@ -208,12 +301,15 @@ fn rodar(l: &Ligacao) {
     let mut proxima_checagem = Instant::now();
     let mut anterior = Instant::now();
     let (mut total_visto, mut ultima_chegada) = (0u64, Instant::now());
+    // O que já foi para a gravação de 16 kHz (o anel de cada captura conta do zero).
+    let mut gravado = (0u64, 0usize, 0u32, reconhecer::ParaDezesseis::novo(taxa.get()));
+    let mut novas = vec![0.0f32; 16384];
     let mut fonte_vista: Option<Fonte> = None;
 
-    let mut trocar_taxa = |nova: u32, motor: &mut Motor| {
-        if nova != taxa {
-            taxa = nova;
-            *motor = Motor::new(taxa as f32);
+    let trocar_taxa = |nova: u32, motor: &mut Motor| {
+        if nova != taxa.get() {
+            taxa.set(nova);
+            *motor = Motor::new(nova as f32);
         }
     };
 
@@ -226,6 +322,8 @@ fn rodar(l: &Ligacao) {
             captura = None;
             proxima_tentativa = agora;
             proxima_checagem = agora;
+            // O trecho para reconhecer recomeça: 12 s da fonte anterior não são da música que vem agora.
+            publicar(&l.gravacao, Gravacao::default());
         }
 
         if captura.as_ref().is_some_and(Captando::falhou) {
@@ -340,6 +438,7 @@ fn rodar(l: &Ligacao) {
             total_visto = total;
             ultima_chegada = agora;
         }
+        gravar(&l.gravacao, anel, total, taxa.get(), &mut gravado, &mut novas, agora);
         if captura.is_some() && agora.duration_since(ultima_chegada) < SEM_SOM {
             anel.ultimas(&mut amostras);
         } else {
@@ -348,7 +447,9 @@ fn rodar(l: &Ligacao) {
 
         let dt = agora.duration_since(anterior).as_secs_f32();
         anterior = agora;
-        publicar(retrato, motor.passo(dt, &amostras));
+        let r = motor.passo(dt, &amostras);
+        guardar_fluxo(&l.fluxo, agora, [r.bandas.flux_low, r.bandas.flux_mid + r.bandas.flux_high]);
+        publicar(retrato, r);
 
         if let Some(resto) = passo.checked_sub(agora.elapsed()) {
             std::thread::sleep(resto);

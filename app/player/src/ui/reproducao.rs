@@ -245,11 +245,36 @@ impl Player {
             )),
         );
 
+        // As músicas sem nome, reconhecidas pelo som.
+        let sem_nome = self.local.lista.sem_etiqueta.len();
+        let frase_etiquetar: SharedString = match (aj.etiquetar_sozinho, sem_nome) {
+            (false, _) => "Desligado: as músicas sem nome continuam como \"Artista desconhecido\".".into(),
+            (true, 0) => {
+                "As músicas sem nome são reconhecidas pelo som, uma de cada vez. O arquivo não é alterado.".into()
+            }
+            (true, n) => format!(
+                "Reconhecendo as músicas sem nome pelo som: faltam {n}{}. O arquivo não é alterado.",
+                if n >= 20 { " ou mais" } else { "" }
+            )
+            .into(),
+        };
+        let pos_etiquetar =
+            self.anim.seguir(("interruptor-etiquetar", 0), f32::from(u8::from(aj.etiquetar_sozinho)), 0.2);
+        let etiquetar = linha_ajuste(&c, "icones/wave.svg", "Dar nome às músicas sem nome", frase_etiquetar).child(
+            interruptor(&c, "aj-etiquetar", aj.etiquetar_sozinho, pos_etiquetar).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.mudar_reproducao(|aj| aj.etiquetar_sozinho = !aj.etiquetar_sozinho);
+                    cx.notify();
+                },
+            )),
+        );
+
         bloco_ajuste(&c, false)
             .child(
                 medidas::apoio().text_color(c.texto_3).font_weight(FontWeight::SEMIBOLD).child("Músicas do computador"),
             )
             .child(analise)
+            .child(etiquetar)
             .child(linha_ajuste(&c, "icones/swap.svg", "Crossfade", frase_crossfade))
             .child(div().pl(px(recuo)).child(crossfades))
             .child(igualado)

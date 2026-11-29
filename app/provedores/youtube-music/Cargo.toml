@@ -14,7 +14,9 @@ path = "src/main.rs"
 [dependencies]
 provedores.workspace = true
 nucleo.workspace = true
-rustypipe = { version = "0.11", default-features = false, features = ["native-tls"] }
+# O cofre DPAPI: o cache do rustypipe, onde fica o cookie da conta, é guardado cifrado.
+servicos.workspace = true
+rustypipe = { version = "0.11", default-features = false, features = ["native-tls", "userdata"] }
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 # O mesmo reqwest do rustypipe (sem dependência nova): os pedidos da rota direta (visionOS).
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }

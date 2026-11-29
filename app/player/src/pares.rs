@@ -61,10 +61,16 @@ pub fn quem_toca(provedores: &[InfoDoProvedor], servico: &str, tocador: Situacao
         return QuemToca::Sozinho;
     }
     let mut outros = provedores.iter().filter(|p| p.servico != servico);
-    if let Some(p) = outros.clone().find(|p| toca(p, &[Capacidade::Busca, Capacidade::Audio])) {
+    if let Some(p) = outros.clone().find(|p| toca(p, &[Capacidade::Audio]) && catalogo_de_musica(&p.capacidades)) {
         return QuemToca::Outro(p.servico.clone());
     }
     if outros.any(|p| p.situacao == Situacao::Abrindo) { QuemToca::Abrindo } else { QuemToca::Ninguem }
+}
+
+/// Um catálogo de música: busca faixas de artistas. As rádios ao vivo e os podcasts buscam, mas não servem para
+/// achar uma música (nem para o Match nem para "Procurar no").
+pub fn catalogo_de_musica(capacidades: &[Capacidade]) -> bool {
+    [Capacidade::Busca, Capacidade::Artista].iter().all(|c| capacidades.contains(c))
 }
 
 fn toca(p: &InfoDoProvedor, com: &[Capacidade]) -> bool {
@@ -182,7 +188,7 @@ mod testes {
         }
     }
 
-    const TUDO: [Capacidade; 2] = [Capacidade::Busca, Capacidade::Audio];
+    const TUDO: [Capacidade; 3] = [Capacidade::Busca, Capacidade::Audio, Capacidade::Artista];
 
     #[test]
     fn quem_toca_cada_servico() {
@@ -209,6 +215,20 @@ mod testes {
             QuemToca::Abrindo
         );
         assert_eq!(com(&[info("spotify", Situacao::Abrindo, &[]), yt], "spotify"), QuemToca::Abrindo);
+    }
+
+    #[test]
+    fn radios_e_podcasts_nao_tocam_a_musica_dos_outros() {
+        // Buscam e tocam, mas não são um catálogo de música (não têm artistas): o Match não vai a eles.
+        let radios = info("radios", Situacao::Pronto, &[Capacidade::Busca, Capacidade::Inicio, Capacidade::Audio]);
+        let podcasts = info("podcasts", Situacao::Pronto, &[Capacidade::Busca, Capacidade::Podcast, Capacidade::Audio]);
+        let spotify = info("spotify", Situacao::Pronto, &[Capacidade::Busca]);
+        let yt = info("yt", Situacao::Pronto, &TUDO);
+        let com = |p: &[InfoDoProvedor]| quem_toca(p, "spotify", SituacaoDoTocador::Desligado);
+        assert_eq!(com(&[spotify.clone(), radios.clone(), podcasts.clone()]), QuemToca::Ninguem);
+        assert_eq!(com(&[spotify, radios, podcasts, yt]), QuemToca::Outro("yt".into()));
+        assert!(catalogo_de_musica(&TUDO));
+        assert!(!catalogo_de_musica(&[Capacidade::Busca, Capacidade::Audio]));
     }
 
     #[test]

@@ -65,7 +65,7 @@ Dentro de `app/`:
 ```bash
 cargo run -p player                      # abre o app (debug)
 cargo build --release -p player          # release (D:/Rust/target/release/player.exe)
-cargo test --workspace                   # 604 testes em 26/11/2026 (fora os 3 do `visual --test desenho`), todos passando
+cargo test --workspace                   # 672 testes em 29/11/2026 (fora os 3 do `visual --test desenho`), todos passando
 cargo clippy --workspace --all-targets   # tem que sair sem aviso
 cargo fmt --all
 cargo deny check licenses sources        # licenças e fontes (app/deny.toml)
@@ -119,13 +119,17 @@ cargo deny check licenses sources        # licenças e fontes (app/deny.toml)
 | `integracao` | Windows: botões na miniatura da barra de tarefas, bandeja, janela mini (subclasse da janela); a janela da Ilha (`ilha.rs` + `sistema_ilha.rs`: sempre por cima, sem ativar, os monitores (`monitores`, `monitor_no_ponto`, com o nome de cada um), tela cheia de outro app, movimento reduzido) |
 | `modulos` | Formato dos módulos da Loja: manifesto TOML, catálogo fechado de ações com motivo, aceite, bloqueio, instalados |
 | `servicos` | Last.fm (autorização desktop e scrobble), Discord (Rich Presence pelo canal local), cofre DPAPI |
-| `tocador` | Decodifica (`symphonia`), converte a taxa (`rubato`), mistura (`mistura.rs`: sem intervalo, crossfade, ganho, EQ, limitador) e entrega à saída (`cpal`) por uma fila SPSC (`rtrb`). Toca uma `Origem`: arquivo ou endereço na internet (`rede.rs`: baixa em pedaços de 64 KB com `Range`, pula para qualquer ponto, retoma conexão caída; a seguinte da internet abre em segundo plano) |
+| `tocador` | Decodifica (`symphonia`), converte a taxa (`rubato`), mistura (`mistura.rs`: sem intervalo, crossfade, ganho, EQ, limitador) e entrega à saída (`cpal`) por uma fila SPSC (`rtrb`). Toca uma `Origem`: arquivo ou endereço na internet (`rede.rs`: baixa em pedaços de 64 KB com `Range`, pula para qualquer ponto, retoma conexão caída; um download só por endereço no processo, que o tocador e a pré-análise dividem, e a faixa largada fica 5 min na memória; a seguinte da internet abre em segundo plano) |
+| `reconhecer` | Reconhecer pelo som (fase 2, parte 3), portado do SongRec (GPL-3): a impressão digital (`assinatura.rs`: FFT de 2048 a 16 kHz, picos em 4 faixas), o formato binário com CRC e base64 (`formato.rs`), o pedido ao Shazam e a leitura da resposta (`shazam.rs`: título, artista, álbum, ISRC, capa, onde o trecho começa); `ParaDezesseis` passa o som da escuta para 16 kHz |
 | `provedores` | F1: o formato comum das faixas (`modelo.rs`), o protocolo JSON por linha com os programas dos serviços (`protocolo.rs`, descrito em `docs/f1-provedores.md`), o lado do Player (`cliente.rs`: abre o processo, pedidos com prazo de várias threads), o lado do provedor (`servidor.rs`), os instalados (`registro.rs`), o casador entre serviços (`casador.rs`) e o `provedor-exemplo` |
-| `preanalise` | Pré-análise (porte de `preview/preanalysis.js`, em `pista.rs`): batidas por programação dinâmica, tempo forte, clareza do pulso, trechos por novidade, energia calibrada, drops e subida; tom (`tom.rs`); LUFS; o modo arquivo do diretor (`condutor.rs`); `cache::Cache` em `analises.db` (vale enquanto tamanho, data e `VERSAO` batem) |
+| `preanalise` | Pré-análise (porte de `preview/preanalysis.js`, em `pista.rs`): batidas por programação dinâmica, o compasso (3 ou 4 tempos, `pista::metrica`) e o tempo forte, clareza do pulso, trechos por novidade, energia calibrada, drops e subida; tom (`tom.rs`); LUFS; o modo arquivo do diretor (`condutor.rs`); o alinhamento com o som ao vivo (`alinhar.rs`: ataques graves e agudos contra o fluxo da escuta, correlação, contraste e unicidade); `cache::Cache` em `analises.db` (vale enquanto tamanho, data e `VERSAO` batem) |
 | `biblioteca` | Varre pastas, lê etiquetas e ReplayGain (`lofty`) e guarda no acervo SQLite (`faixas` com chave `(caminho, pasta)`, `playlists`, `playlist_itens`); consultas por `Filtro` (origem, busca, álbum, artista) |
 | `player` | O app em GPUI 0.2.2: estado em `app.rs`, telas em `ui/*.rs` |
 | `provedores/spotify` | O provedor do Spotify (F6, um programa à parte, embutido; o Soloist em `soloist/`): login pelo navegador com o Client ID público do librespot (`spotify.rs`, o fluxo com PKCE em `oauth.rs`), a conta e o refresh token cifrado (`conta.rs`), quem usa a porta 8898 (`porta.rs`); os dados pelo Pathfinder com a sessão (`pathfinder.rs`, `codigos.rs`), a conversão pura (`conversao.rs`) e as páginas (`dados.rs`). Compila só com `vergen` 9.0.6 no `Cargo.lock` |
-| `provedores/youtube-music` | O provedor do YouTube Music (um programa à parte, GPL-3.0-only por causa do `rustypipe`): metadados pelo `rustypipe`, áudio pelo cliente visionOS (`visionos.rs`). Embutido: o Player o acha ao lado do `player.exe` (`remoto::EMBUTIDOS`) |
+| `provedores/podcasts` | O provedor de podcasts (um programa à parte, embutido): a busca do iTunes e as paradas da Apple (`rss.applemarketingtools.com`, com a consulta dos ids para achar o feed), sem chave; o feed RSS lido com o `roxmltree` (`conversao::feed`: o programa, os episódios de áudio até 300, a data do `pubDate`, a duração do `itunes:duration`); o id do programa é o endereço do feed e o do episódio, o do arquivo |
+| `provedores/radios` | O provedor das rádios ao vivo (um programa à parte, embutido): o Radio Browser (o servidor pela lista `all.api.radio-browser.info/json/servers`, o agente genérico `Player/0.1`); `conversao.rs` puro: só estações no ar (`lastcheckok`), sem HLS, em MP3 ou AAC/AAC+, sem repetir o nome; o endereço por `/json/url/<uuid>` (conta um clique, como o diretório pede), marcado `ao_vivo` |
+| `provedores/soundcloud` | O provedor do SoundCloud (um programa à parte, embutido): a API v2 com o `client_id` público do site, tirado dos scripts da página inicial e guardado em `client_id.txt` (relido num 401/403; `api.rs`); a conversão e a escolha do áudio, puras (`conversao.rs`): AAC por HLS, MP3 progressivo, MP3 por HLS; prévia (`SNIP`) e cifra recusadas. Manda o áudio em `partes` (o tamanho de cada pedaço por HEAD, 8 por vez) |
+| `provedores/youtube-music` | O provedor do YouTube Music (um programa à parte, GPL-3.0-only por causa do `rustypipe`): metadados pelo `rustypipe`, áudio pelo cliente visionOS (`visionos.rs`). Embutido: o Player o acha ao lado do `player.exe` (`remoto::EMBUTIDOS`). A conta, opcional, colando o cabeçalho Cookie (`conta.rs`: o cache do `rustypipe` cifrado pela DPAPI em `rustypipe.dpapi`, `ler_colado`, `tem_cookie`) |
 
 ### Princípio das threads
 
@@ -148,6 +152,16 @@ thread.** Pedidos seguem por canal (`mpsc`).
   antes de tocar (a de agora toca quando ele chega; a seguinte é resolvida antes, para entrar sem intervalo).
 - `preanalista.rs`: thread da pré-análise (prioridade: a de agora e as duas seguintes; depois a biblioteca, em
   prioridade baixa; análise da biblioteca interrompida quando chega prioridade).
+- `preciso.rs`: o modo preciso (fase 2): a música de outro app vira uma faixa de serviço `escuta:<código>`
+  (`musica_de_fora`), que o `Local` casa pelo Match e pré-analisa (`Local::ouvir_de_fora`, `analise_de_fora`); o relógio
+  da música, o alinhamento numa thread própria (`alinhar`), realinhar a cada 10 s e no pulo, e a regra de aceitar
+  (`aceitar`: sem relógio, só ponto único). O Player usa `analise_em_uso` e `tempo_da_analise` (local ou de fora).
+- `reconhecedor.rs` e `app/reconhecimento.rs`: o reconhecimento no Player (fase 2, parte 3): a thread que pergunta ao
+  Shazam, quando reconhecer sozinho (sem "tocando agora", 12 s de som; de novo em 60 s, 30 s se não achou, 5 min se o
+  Shazam pediu um tempo), a reconhecida no lugar do "tocando agora" vazio (`outro_na_tela`) e no modo preciso
+  (`posicao_agora`, o ISRC quando `e_a_mesma`). A escuta guarda os últimos 12 s a 16 kHz (`Escuta::trecho_para_reconhecer`).
+- `etiquetador.rs`: dar nome às músicas do computador sem artista (fase 2, parte 4), pelo reconhecimento, uma de cada vez;
+  a etiqueta fica no acervo e a capa em `<dados>/capas-reconhecidas`.
 - `cadeia.rs`: o que fazer quando uma faixa de serviço não toca, pela causa do erro (tentar de novo, esperar ou pular).
 - `menu.rs`: o menu do botão direito e do ⋯, só lógica e testada (`Alvo`, `Acao`, `entradas`, `lugar`); `app/menu.rs` abre e executa (e as abas do
   painel, `AbaDoPainel`), `ui/menu.rs` desenha (`ao_menu`, `botao_mais`).
@@ -640,6 +654,188 @@ acaba no meio de uma lista de faixas (`Lista::corta_no_prazo`: playlist, Curtida
 (`capas::ImagensNaTela`, `CAPA_FICA`; as fotos largas, `FUNDO_FICA`, 5 s): 4 artistas foram de 304 para 316 MB, antes de 384
 para 1516. Na versão de depuração, o registro diz cada imagem solta.
 
+**Fase 2 do plano v3, parte 1: o modo preciso (27/11/2026)**, desenho em
+[`docs/superpowers/specs/2026-11-27-fase2-escuta-precisa-design.md`](docs/superpowers/specs/2026-11-27-fase2-escuta-precisa-design.md)
+(a fase em 5 partes: o modo preciso pelo SMTC, achar no computador, reconhecer pelo som, etiquetar as locais, compassos
+que não são 4/4). Com outro app tocando, a música do "tocando agora" vira a faixa `escuta:<código>` (`preciso::musica_de_fora`),
+casada pelo Match (o provedor com busca e áudio) e pré-analisada antes da fila (`Local::ouvir_de_fora`). A escuta guarda 12 s
+do fluxo grave e agudo (`Escuta::fluxo_recente`); `preanalise::alinhar` compara com os ataques da análise
+(`Referencia::dos_ataques`) e dá o instante, a correlação, o contraste e a unicidade. O relógio (`preciso.rs`) realinha a
+cada 10 s, na hora em que a posição do app pula mais de 2 s, e cai para o ao vivo depois de 30 s sem alinhamento bom;
+sem relógio, só aceita um ponto único. O visual, o painel ("Pré-analisada", mapa, tom) e o "Drop em" da Ilha usam
+`analise_em_uso`/`tempo_da_analise`. Ajuste `escuta-precisa` (ligado), interruptor "Modo preciso" nos Ajustes do Modo Escuta.
+Conferido sem som com três músicas reais do YouTube Music (Daft Punk, Headhunterz, The Weeknd) pelo exemplo
+`cargo run -p preanalise --example alinhar -- <arquivo ou resposta.json do provedor>`: com o app errando até 1,3 s, o
+instante exato em todas as posições; outra música nunca passa (correlação até 0,14). Com uma só curva (sem separar grave
+e agudo), "One More Time" errava 3 batidas e casava com a repetição errada. **Conferido no app com o Spotify do Rafael**
+(cópia de depuração ouvindo só o `Spotify.exe`, porque uma live no Opera tocava junto): o par achado no YouTube Music, a
+pré-análise, 8 tentativas recusadas num trecho repetido de hardstyle (unicidade 0,00 a 0,02) e o alinhamento em 91,08 s;
+15 s depois o relógio estava a ~0,3 s da posição que o Spotify informa. Os realinhamentos confirmaram em silêncio (um
+recusado num trecho repetido, o relógio seguiu); na música seguinte, alinhou em 7 s. O painel mostrou 151 BPM, Lá menor
+(8A), "Pré-analisada", os trechos e "Intensa em 0:03", e a barra de baixo, o mapa. Não conferido: o navegador, a posição
+pulada à mão, uma versão diferente (ao vivo, remix) caindo para o ao vivo, e o "Alinhado" nos Ajustes.
+**Parte 2, achar no computador (27/11/2026)**: antes do Match, a thread da biblioteca procura a música de fora no acervo
+(`Pedido::AcharDeFora`; as duas palavras mais longas do título, `preciso::palavras_de_busca`, porque o acervo exige todas)
+e o casador decide entre os candidatos (`preciso::par_no_computador`: título, artista, duração, desconto de outra versão).
+Achada, a pré-análise é do arquivo (`Lista.de_fora`, `Local::arquivo_de_fora`) e o provedor nem é chamado; o Match só
+começa depois de o acervo responder que não tem. Conferido nos testes (acervo em memória, versão ao vivo e cover
+recusados). Não conferido no app: o PC não tem músicas nas pastas, e baixar uma faixa para o teste não vale (regra 2).
+**Parte 3, reconhecer pelo som (27/11/2026)**: crate `reconhecer`, portado do SongRec (GPL-3, em `THIRD-PARTY-NOTICES.md`):
+impressão digital, formato e o pedido ao Shazam. Comando `Reconhecer` (tecla O, botão de onda no topo; "Reconhecendo a
+música..." na situação do topo), aviso com o resultado. `ajustes.reconhecer_sozinho` (ligado, interruptor nos Ajustes do
+Modo Escuta): sem "tocando agora", reconhece sozinho; a reconhecida vira o "tocando agora" da tela e alimenta o modo preciso
+(posição = início do trecho + 12 s + o tempo desde então); com "tocando agora" da mesma música, leva o ISRC ao Match.
+Conferido sem som pelo exemplo `cargo run -p reconhecer --example reconhecer`: "Blinding Lights" e "Dragonborn" do YouTube
+Music reconhecidas com álbum, ISRC e capa. Conferido no app com o Spotify do Rafael: a tecla O na cópia deu "É worry
+(Slowed), de LONOWN & riserayss."; o trecho em 125,0 s + 12 s bateu com os 2:17 da barra. Em 28/11, uma cópia aberta
+reconheceu sozinha o que tocava no PC sem "tocando agora" ("Waiting", de jash chiu, com "Reconhecida pelo som" no topo).
+Não conferido: o modo preciso conduzido por uma reconhecida. **As sobras, no mesmo dia:** o botão de onda na Ilha (ao lado
+do cadeado, aceso enquanto reconhece); a capa da reconhecida, baixada e decodificada na thread do reconhecimento
+(`Reconhecedor::capa`, no `Estado` de `outro_na_tela`); e o reconhecimento sozinho não roda enquanto a escuta ouve a música
+do próprio Player (`Escuta::ouvindo_o_player`, `pode_reconhecer_sozinho`), e o trecho de 12 s recomeça quando a fonte muda
+(antes, logo depois de a origem passar para outro app, ele podia dar a música do Player como "Reconhecida pelo som").
+Conferido numa cópia: a tecla O e o botão da Ilha reconheceram o que tocava no PC ("My Mind", de Hugh Mundell, e "Young
+Kid", de IVOXYGEN), com a capa (192 × 192) na barra, em "Nesta sessão" e na Ilha.
+**Parte 4, dar nome às músicas sem nome (28/11/2026)**: o acervo ganhou a tabela `etiquetas` (`biblioteca::Etiqueta`;
+`Acervo::sem_etiqueta`, `guardar_etiqueta`, `capa_reconhecida`; a varredura reaplica o reconhecido nos arquivos que seguem
+sem artista). O arquivo da pessoa **não é reescrito**. `etiquetador.rs`: uma thread reconhece os 12 s do meio de cada arquivo
+sem artista (`Lista.sem_etiqueta`, os 20 primeiros), um a cada 20 s (10 min se o Shazam pede um tempo, 60 s sem rede); o que
+não abre ou não é reconhecido fica marcado e não volta; a capa vai para `<dados>/capas-reconhecidas/<código>.img` e o
+`carregar_capa` a usa quando não há capa embutida. Ajuste `etiquetar-sozinho` (ligado), "Dar nome às músicas sem nome" em
+Configurações › Reprodução › Músicas do computador. Conferido nos testes (o acervo com a etiqueta, a busca pelo nome novo, a
+varredura que reaplica; o arquivo que não abre) e numa cópia com os WAVs de teste: só o sem artista foi tentado e marcado.
+Não conferido: uma música de verdade sem etiqueta reconhecida no app (o PC não tem músicas nas pastas) e a capa na tela.
+**Parte 5, compassos que não são 4/4 (28/11/2026)**: a pré-análise decide entre 3 e 4 tempos (`pista::metrica`). O acento
+de cada batida soma o grave, o ataque e a mudança de harmonia que entra nela (o cromagrama de cada batida,
+`tom::croma_por_trecho` a cada 100 ms); 3 tempos só quando os acentos se repetem a cada 3 mais do que a cada 4 (acento >
+0,25) e o tempo forte se destaca mais em 3 (contraste > 0,05); na dúvida, 4, com o tempo forte de sempre. `Analise.compasso`
+(o cache passou para a `VERSAO` 3: tudo é analisado de novo), o condutor conta os tempos por ele (`tempos_no_compasso`), o
+módulo Ritmo mostra 3 ou 4 pontos e o Mapa da faixa, "Compasso 3/4". O *Beat This!* do plano é uma rede neural (precisaria
+de um motor de inferência e dos pesos): ficou de referência, e a regra é feita com o que a análise já tinha. Calibrada pelo
+exemplo `cargo run --release -p preanalise --example compasso -- <arquivo, endereço ou resposta.json>...` em 21 músicas do
+YouTube Music (lidas pela rede, nada gravado): as 10 em 4/4 continuam em 4 (acento até 0,24, contraste sempre abaixo de 0);
+das 10 ternárias, 6 viram 3 (Shostakovich, Moon River, Norwegian Wood, Piano Man, Kiss from a Rose, Nothing Else Matters).
+As outras 4 ficam em 4, como antes: o Danúbio Azul (o andamento saiu uma batida por compasso), duas orquestrais com
+andamento solto e um jazz rápido no limite. A mudança de harmonia no acento separa melhor os dois lados (sem ela, uma 4/4
+chegava a contraste positivo). Conferido numa cópia muda com "Piano Man": 179 BPM, Dó maior, os 3 pontos no Ritmo e
+"Compasso 3/4" no Mapa. Não conferido: o tempo forte no lugar certo numa valsa de verdade (só nos testes sintéticos; não
+há gabarito das músicas), 5/4 e 7/4 (ficam em 4), e um compasso que muda no meio da música (um só por música).
+
+**Fase 3 do plano v3, parte 1: o cache de pedaços (28/11/2026)**: a faixa de provedor era baixada duas vezes (o tocador e a
+pré-análise abriam cada um o seu `LeitorHttp`). Agora `tocador::rede` tem um registro do processo, pelo endereço com os
+cabeçalhos: quem abre um endereço que já está sendo baixado lê do mesmo download, cada leitor na sua posição. Cada leitor diz
+o pedaço que espera (`querem`) e se tem pressa: o tocador tem (`LeitorHttp::abrir`), a pré-análise não
+(`abrir_sem_pressa`, por `Fonte::abrir_origem_sem_pressa`), e o download vai primeiro aonde o tocador está
+(`escolher_quero`). Quando o último leitor sai, a thread para (a `geracao` muda) e os pedaços ficam na memória por 5 min,
+até 3 faixas (`GUARDA`, `GUARDADAS`, `limpar`): a pré-análise da seguinte serve depois ao tocador. Quem abre de novo uma faixa
+parada pela metade, ou que deu erro, retoma do primeiro pedaço que falta. Nada vai para o disco (regra 2). O registro
+(`nucleo::registro`) passou a gravar também o `tocador` e a `preanalise`. Testado: dois leitores lendo a faixa inteira com um
+pedido só ao servidor, a largada lida de novo sem pedido, a retomada (servidor lento) com um pedido a mais, a prioridade e o
+limite das guardadas. Conferido numa cópia com o YouTube Music: "Harder, Better, Faster, Stronger" tocou e a pré-análise
+registrou "lido do download que já existia" (123 BPM, Fá♯ menor, a análise com a duração inteira). Não conferido: a
+memória com muitas faixas longas abertas (cada uma fica inteira na memória enquanto toca, como antes) e a prioridade sentida
+num pulo durante a pré-análise.
+
+**Fase 3, parte 2: o rádio (28/11/2026)**: o protocolo ganhou o pedido `radio { faixa | artista }` (capacidade `Radio`), que
+responde `itens` com as parecidas, sem a semente. O "sem fim" não usa token de continuação: o Player pede o rádio da última
+faixa da fila e acrescenta só as que não vieram (`crate::radio`: `lista_inicial`, `novas`, `precisa_de_mais` com
+`FALTANDO` = 3; `app/radio.rs`: `tocar_radio`, `comecar_radio`, `seguir_o_radio`). O rádio desliga quando a última da fila
+não é dele (a fila foi trocada); falha ou tudo repetido esperam 30 s. YouTube Music: `music_radio_track` e, para o artista,
+o `radio_id` da página dele. Spotify, como o Spotifast (`examples/station_probe.rs`): `spclient().get_context` de
+`spotify:station:track:<id>` (ou `artist`), que traz só os endereços de até 50 faixas; os metadados vêm do
+`librespot-metadata` 0.8 (MIT; `Track::get`, 10 por vez), com o ISRC e a capa (`conversao::faixa_dos_metadados`). No Player:
+`PedidoDePagina::RadioDaFaixa`/`RadioDoArtista`, `paginas::pedido_do_radio`, a aba Parecidas da página da faixa (pedida em
+`pedir_pagina_aberta` só com ela à vista), "Tocar rádio" no menu da faixa e do artista (`Acao::TocarRadio`,
+`Contexto.sabe_radio`) e "Rádio" na página do artista; o ícone `radio.svg`. Conferido: o YouTube Music e o Spotify (a conta do
+teste da F6, só dados) mandando 50 parecidas de faixa e de artista, as do Spotify todas com ISRC e capa; numa cópia muda com o
+YouTube Music, a aba Parecidas de "One More Time", "Tocar rádio" (ela e mais 50 na fila), pular para a penúltima e o rádio
+acrescentando mais 43 sozinho, "Tocar rádio" no menu ⋯ e o "Rádio" do artista (Eric Prydz, 50 na fila). Em 29/11, numa
+cópia muda com a conta do teste da F6: "Tocar rádio" no ⋯ de uma faixa das Curtidas do Spotify ("Warm Safe Place", Staind) tocou
+pelo Match com mais 50 parecidas na fila, todas com capa. Achado no mesmo teste e consertado: o Match (e o "Procurar no" do menu)
+aceitava qualquer serviço que busca e toca, e foi pedir a música de fora às Rádios; agora só vale um catálogo de música, que busca
+e tem artistas (`pares::catalogo_de_musica`, `Player::catalogo_de_musica`; o `provedor-exemplo` ganhou `Artista`). Não
+conferido: um rádio de horas seguidas e o aleatório ligado no rádio.
+
+**Fase 3, parte 3: o SoundCloud (28/11/2026)**: `provedores/soundcloud` (embutido, `remoto::EMBUTIDOS` com 3), pela API v2 e o
+`client_id` público do site, como o yt-dlp: busca (a mista, que traz o melhor primeiro, e a de faixas, sem repetir), Início
+(`/mixed-selections`), álbum e playlist (`/playlists/<id>`; as do sistema, do Início, por `/system-playlists/<urn>`; as faixas
+que vêm só com o id são pedidas aos 50 por `/tracks?ids=`), artista (perfil, as mais tocadas e os álbuns, com a faixa larga
+do perfil), rádio (`/tracks/<id>/related`; o do artista, pelas relacionadas da mais tocada) e o áudio. **Achado da sonda**:
+85 de 99 faixas só têm HLS em AAC (um `init.mp4` e pedaços `.m4s` de 10 s, sem `EXT-X-KEY`); as que têm MP3 progressivo são
+prévias de 30 s (`policy: SNIP`). Por isso o protocolo ganhou as **`partes`** na `Fonte::Endereco` (`provedores::Parte`, url e
+tamanho) e o `tocador::Endereco` as leva: o `LeitorHttp` as lê encadeadas como um arquivo só (`pedir_partes`, `parte_de`,
+`abrir_parte` com `Range` dentro da parte, `Encadeado` abrindo a seguinte quando uma acaba), com o tamanho total conhecido e o
+pulo para qualquer ponto; o download dividido e a memória da parte 1 valem igual. O MP4 em pedaços não diz a duração no
+começo: o `Endereco` ganhou `duracao_ms`, a do provedor, que a `Fonte` usa quando o arquivo não diz (sem ela o tocador via
+0 s e pular na barra não fazia nada). Sem cifra não há DRM a atravessar; a faixa cifrada (`*-encrypted-hls` ou `EXT-X-KEY`)
+não toca. Provas: o exemplo `cargo run -p tocador --example hls_memoria -- <m3u8>` (34 pedaços juntados na memória, o
+symphonia decodifica 323 s de AAC e pula para 160 s certo) e o `tocar_endereco` com a resposta do provedor num `.json`
+(`TOCAR_IR=250`: pulou e tocou, com a duração 323,3 s). `provedor-soundcloud --teste "<busca>"` busca e resolve a primeira.
+Conferido numa cópia muda: a fileira de serviços com o SoundCloud, o melhor resultado dele com o selo laranja (a logo do
+provedor), a mesma música do YouTube Music e do SoundCloud numa linha com os dois selos, tocar pelas partes, a pré-análise
+lendo do mesmo download (150 BPM, Mi maior, "Intensa") e pular pela barra (3:16 de 5:23). Visto uma vez e não repetido: numa
+cópia de antes do conserto da duração, o Player encerrou sozinho (registro com "Player encerrado", o fim normal) uns segundos
+depois de um clique na barra; nas duas tentativas seguintes não aconteceu. Não conferido: o Início, um álbum, uma playlist
+do sistema e um artista do SoundCloud na tela (só pelo provedor), o rádio do SoundCloud no app, a troca sem intervalo entre
+duas faixas em partes e o `client_id` vencido sendo relido.
+
+**Fase 3, parte 4: as rádios ao vivo (28/11/2026)**: `provedores/radios` (embutido, `EMBUTIDOS` com 4), pelo Radio Browser (como o
+Orpheon e o Prism): busca pelo nome e pelo gênero, Início (as mais ouvidas no Brasil e no mundo e 6 prateleiras de gênero,
+pedidas ao mesmo tempo) e o endereço da transmissão. A estação vira uma faixa sem duração (embaixo do nome, o primeiro gênero,
+senão o país). O protocolo ganhou **`ao_vivo`** na `Fonte::Endereco`, que o `tocador::Endereco` leva: no `LeitorHttp`, uma
+transmissão ao vivo não tem tamanho (mesmo que o servidor mande um), não pede `Range`, nunca "acaba" (a conexão que fecha é
+reaberta e o pedaço segue de onde estava; 3 falhas seguidas viram erro), solta os pedaços que ficaram para trás de todos os
+leitores (`lidos`, `soltar_o_passado`: ficam 32 pedaços, 2 MB, e no máximo 256) e, largada, não fica guardada (reabrir tocaria o
+que passou; quem entra num download ao vivo aberto começa pelo pedaço mais antigo na memória). A pré-análise pula o endereço
+ao vivo (`preanalista`). Testado: um servidor que manda 300 KB e fecha, lido por 3 MB sem acabar e com no máximo 36 pedaços na
+memória, e a rádio largada recomeçando do zero; no `tocar_endereco`, uma rádio em AAC, uma em MP3 e uma em AAC+ (o
+decodificador toca a camada básica do HE-AAC) tocando 15 s sem erro. Conferido numa cópia muda: o filtro Rádios, o Início com
+as mais ouvidas no Brasil e no mundo e as capas, tocar a Jovem Pan pelo cartão ("Ouvindo o Player", energia ao vivo, "Ao vivo"
+na estrutura, a barra rolando sem tempo total). Na mesma cópia o YouTube Music não abriu: o Windows bloqueou o
+`provedor-youtube-music.exe` de depuração recompilado (erro 4551, o ambiente; seção 5). Não conferido: uma rádio tocando horas
+seguidas (a memória), a busca de rádios na tela, uma conexão caindo de verdade no meio, e curtir uma rádio. Ficou: o nome da
+música que a rádio está tocando (o ICY `StreamTitle`), que pede tirar os metadados do meio do som.
+
+**Fase 3, parte 5: os podcasts (28/11/2026)**: `provedores/podcasts` (embutido, `EMBUTIDOS` com 5): busca e paradas pela API
+pública da Apple (sem chave) e os episódios pelo feed RSS (`roxmltree` 0.21, MIT/Apache). O protocolo ganhou
+`Playlist.podcast` (o programa) e `Faixa.data` (o dia do episódio). No Player, o programa abre na página de lista: rótulo
+"Podcast" (`ui/detalhe.rs`), "N episódios" no cartão (`paginas::cartao`) e no cabeçalho (`detalhes::dados_da_lista`), e o
+dia do episódio na coluna do álbum (`ui/paginas.rs`, `detalhes::data_longa`). A pré-análise pula o que passa de 20 min
+(`AlvoRemoto.longa`, por `Musica.duracao_s` e `preanalise::DURACAO_MAXIMA_S`, agora público): antes ela baixaria 20 min para
+recusar. **Os podcasts do YouTube Music ficaram**: a busca dele os marca (`is_podcast`, e a `Playlist` leva `podcast`), mas o
+`rustypipe` 0.11 não lê a página deles (testados `music_playlist`, o id com `MPSP` e a `playlist` comum: todos dão erro de
+leitura); para não haver cartão que não abre, a busca do YouTube Music os deixa de fora. Ler essa página pelo InnerTube na
+mão é um trabalho à parte. Testado: o feed (com um vídeo que fica de fora, a duração em `HH:MM:SS` e em segundos, a data), a
+busca e a parada na ordem, "episódios" no cabeçalho; o provedor com o NerdCast (300 dos 1.746 episódios lidos de um feed de
+8,8 MB) e o Início em 4,7 s com as duas paradas. Conferido numa cópia muda: o filtro Podcasts, o Início com os mais ouvidos no
+Brasil, a página do "Não Inviabilize" (rótulo, descrição, a data e a duração de cada episódio), tocar um episódio de 21 min sem
+pré-análise e pular pela barra (12:51 de 21:32). Visto uma vez: na cópia, o Início demorou uns 20 s e veio sem a prateleira
+dos Estados Unidos (direto no provedor, as duas vieram em 4,7 s). Também: o Windows bloqueou o `provedor-podcasts.exe` novo
+(4551); mudar um texto do modo de teste fez o exe sair diferente e passar. Com seis serviços, a fileira de filtros passa da
+largura em 1440 e rola para o lado. Não conferido: a busca de podcasts na tela, a capa própria de cada episódio, um feed que
+não é RSS válido na tela e retomar um episódio de onde parou (não existe ainda).
+
+**Fase 3, parte 6: a conta do YouTube Music (29/11/2026)**: o login do `rustypipe` pelo código de aparelho (o OAuth da TV) não
+serve para a biblioteca do YouTube Music: as funções dela (`music_saved_*`, `music_liked_tracks`, `music_history`, atrás da
+feature `userdata`) pedem os cookies. Então, como uma das quatro formas do MixMusic (`docs/accounts.md` dele), entra-se **colando
+o cabeçalho Cookie** copiado do navegador (ou um `cookies.txt`). Protocolo: `entrar` ganhou `chave` (um `Segredo`, fora do
+registro) e a `Conta`, `colar` e `opcional`. No Player: `Remoto::entrar(servico, chave)`, `Tarefa::Entrar(Option<Segredo>)`,
+`Player::entrar_na_conta` (num login de colar, lê a área de transferência e manda direto ao provedor; usado no cartão e na Loja),
+e o cartão da conta (`cartao_da_conta`, parâmetro `na_biblioteca`): o de uma conta opcional só aparece na Biblioteca do serviço
+(antes ele tomava o lugar das prateleiras no Início e na Busca), e o de colar explica como copiar, com "Colar os cookies
+copiados" e "Abrir o YouTube Music". No provedor (`conta.rs`): o cache do `rustypipe`, onde o cookie fica, passou a ser cifrado
+pela DPAPI (`CacheCifrado`, `rustypipe.dpapi`; o `rustypipe_cache.json` de texto puro de antes é trazido e apagado), os relatórios
+de erro dele vão para a pasta do provedor (ele já tira o `Cookie` deles); `entrar` confere o cookie no YouTube
+(`user_auth_set_cookie`), a Biblioteca traz as Músicas curtidas (`LM`), o Histórico e as playlists, álbuns e artistas salvos, as
+playlists abrem com a conta (as privadas também), e um 401/403 ou erro de autenticação tira a conta e pede para colar de novo.
+Testado: ler o colado (cabeçalho com e sem `Cookie:`, `cookies.txt`, texto qualquer recusado sem ir à rede), saber se o cache
+tem cookie, o `entrar` com `chave` no fio sem o segredo no `Debug`; o provedor sem cookie (a conta opcional e de colar, o
+lixo recusado, a Biblioteca pedindo a conta, a busca seguindo, o cache antigo migrado para o cifrado). Conferido numa cópia:
+o Início do YouTube Music sem cartão e a Biblioteca com o cartão de colar. **Não conferido: entrar de verdade** (precisa do
+cookie da conta do Rafael, colado por ele: o agente não cola credenciais), a Biblioteca com a conta, uma playlist privada e o
+cookie vencendo. Ficou: a janela de login (WebView2) e o login por um Firefox de perfil novo, as outras formas do MixMusic, e
+curtir no YouTube Music.
+
 **F4, Letras 2.0 (22/11/2026)**, em [`docs/f4-letras.md`](docs/f4-letras.md): fontes em cadeia (Better Lyrics, Unison,
 LRCLIB; ordem e liga/desliga em Configurações › Letras; "Preferir palavra por palavra"), TTML convertido em LRC com
 palavras, o rodapé diz a fonte, o acerto de sincronia guardado por música, tradução pela Unison (5 idiomas, guardada
@@ -754,8 +950,13 @@ local no controle de mídia do Windows e arrastar nas barras do equalizador (só
   não as veem). **Last.fm conferido de ponta a ponta em 14/11/2026** (autorização no navegador, conta
   conectada, scrobble visto na conta). O Discord ainda não: o app de desktop do Discord precisa estar aberto (a
   versão no navegador não tem o canal local); o Player procura o Discord a cada 10 s. **Cartão visto no perfil
-  do Rafael em 14/11/2026** (sem capa). A capa (Deezer, `servicos::capas`) e a leitura das respostas do Discord
-  estão no código e nos testes, mas ainda não numa release testada: falta compilar e conferir no perfil.
+  do Rafael em 14/11/2026** (sem capa). **A capa nunca vinha (achado em 26/11/2026):** o `ureq` sem as funções padrão não
+  tem TLS próprio, e o `capas::Buscador` não entregava o conector do Windows (o Last.fm e o LRCLIB entregam): todo pedido
+  ao Deezer falhava com "no TLS backend is configured", em nível de depuração (a release não grava). Consertado, com um
+  teste que falha sem o conector (`o_buscador_sabe_falar_https`), e `servicos` entrou no registro. Buscar uma capa à mão:
+  `cargo run -p servicos --example capa -- "Artista" "Título"`. Falta ver a capa no perfil do Rafael. O app do Claude vê
+  uma cópia redirecionada de `AppData\Roaming`: o registro real do Player do Rafael se lê por
+  `\\localhost\C$\Users\rafae\AppData\Roaming\TccPlayer\registros\player.log`.
 - Som real do player local e arquivos MP3, FLAC e M4A: os testes usaram WAVs sintéticos, sem som.
 - Janela de escolher pasta, capa embutida nas músicas locais, contagem das músicas locais no histórico.
 - Clique nos botões da miniatura da barra de tarefas e aparência do menu da bandeja.
@@ -763,12 +964,11 @@ local no controle de mídia do Windows e arrastar nas barras do equalizador (só
 - Captura por app em Windows anteriores ao 10 21H1 (deve cair num aviso, sem travar).
 
 **Dívidas conhecidas:**
-- Faixa de provedor é baixada duas vezes (o tocador e a pré-análise abrem cada um o seu `LeitorHttp`); juntar num
-  cache de pedaços compartilhado.
 - O exe de teste do `provedor-youtube-music` costuma ser bloqueado pelo erro 4551 quando roda com o workspace; ele
   passa sozinho (`cargo test -p provedor-youtube-music`). Use `--no-fail-fast` para ver o resto.
 - O teste `visual --test desenho` (usa a placa de vídeo) travou uma vez por 50 min em 14/11/2026, com um jogo
-  aberto. Desde 26/11/2026 ele sai com erro depois de 3 min.
+  aberto. Desde 26/11/2026 ele sai com erro depois de 3 min. Em 27/11/2026 travou de novo por mais de 10 min (o vigia dos 3 min não disparou), com o Player do Rafael aberto: o
+  processo de teste foi encerrado à mão.
 - Skins KDL carregadas de arquivo (plano da fase 1) não existem; os temas estão no código.
 - Medidor de flashes do modo seguro (fase 3) não existe.
 - O Spectral do mockup (`mockup/project/Main.dc.html`) ainda é o antigo.
@@ -785,8 +985,8 @@ acima) e a remodelagem.
 | # | Fase | Situação |
 | --- | --- | --- |
 | 1 | Arrumar a casa: CI no GitHub, os consertos pequenos e uma sessão de conferência com o Rafael | Feita em 26/11/2026 (o CI passa; a conferência do Claude achou 2 defeitos, já consertados, [roteiro](docs/conferencia-fase1.md)); falta o que só o Rafael confere |
-| 2 | Modo Escuta preciso + reconhecer (a F7 do v2): SongRec, alinhar ao som ao vivo, etiquetar as locais, compassos que não são 4/4 | |
-| 3 | Mais provedores (a F11 do v2): cache de pedaços, rádio, SoundCloud, rádios ao vivo, podcasts, conta do YouTube Music, sem perdas, Deezer | |
+| 2 | Modo Escuta preciso + reconhecer (a F7 do v2): SongRec, alinhar ao som ao vivo, etiquetar as locais, compassos que não são 4/4 | Feita: partes 1 a 3 (o modo preciso, achar no computador, reconhecer pelo som) em 27/11/2026, a 4 (dar nome às músicas sem nome) e a 5 (compassos de 3 tempos) em 28/11 |
+| 3 | Mais provedores (a F11 do v2): cache de pedaços, rádio, SoundCloud, rádios ao vivo, podcasts, conta do YouTube Music, a biografia em português (sem perdas e Deezer saíram em 29/11) | Partes 1 a 5 (o cache de pedaços, o rádio, o SoundCloud, as rádios ao vivo e os podcasts por RSS) feitas em 28/11/2026 e a 6 (a conta do YouTube Music, colando os cookies) em 29/11; os podcasts do YouTube Music ficaram |
 | 4 | Letras 3: fontes novas, estilos e bolinha, cartão, editor de sincronia | |
 | 5 | Som e fila (a F8 do v2): arrastar para reordenar, crossfade no compasso, modo DJ, lixeira, A-B, timer, ReplayGain de álbum, R128, AutoEq | |
 | 6 | Visual: MilkDrop, Canvas e capas animadas, a letra no visual, medidor de flashes | |
@@ -796,7 +996,10 @@ acima) e a remodelagem.
 | 10 | Entrega: instalador, medições, teste com usuários, material do TCC | |
 
 Saíram do plano: "Neste computador" como provedor (virou o filtro "Neste PC"), os layouts Expressivo e Compacto, os downloads
-offline (regra 2) e o ListenBrainz (pedido do Rafael).
+offline (regra 2), o ListenBrainz (pedido do Rafael) e, em 29/11, o sem perdas e o Deezer: **o app não pode depender de assinatura que o Rafael
+pague (a do usuário, como a do Spotify ou da Apple, vale), e por enquanto os serviços do app são o Spotify, o YouTube Music, o SoundCloud e, no máximo, o Apple Music** (mais
+Last.fm, Discord e as funções de fora; as Rádios e os Podcasts, grátis e sem conta, ficam). Os servidores de sem perdas das referências tocam pela conta Tidal de outra pessoa
+(regra 2), e o áudio do Deezer vem cifrado.
 
 **Remodelagem das telas de streaming e da Estante** (decidida em 25/11/2026; as 8 partes estão prontas desde 25/11/2026, seção 7): o serviço vira filtro
 (Início, Buscar, Biblioteca), Tudo misturado com selo em cada item, o visual no centro com a página ao lado, medidas num

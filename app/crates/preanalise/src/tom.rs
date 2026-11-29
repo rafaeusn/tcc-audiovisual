@@ -63,7 +63,26 @@ pub fn tom_do_croma(croma: &[f32; 12]) -> Option<Tom> {
 
 /// O cromagrama somado da música (mono), olhando um trecho a cada 200 ms.
 pub fn croma(pcm: &[f32], taxa: u32) -> [f32; 12] {
-    const N: usize = 8192;
+    let mut soma = [0.0f32; 12];
+    for (quadro, energia) in croma_por_trecho(pcm, taxa, (taxa as usize / 5).max(1)) {
+        if energia > 1e-3 {
+            // Cada trecho conta pelo formato do seu cromagrama (normalizado), com peso pela raiz do volume:
+            // trechos fortes mandam mais, sem que um só trecho decida tudo.
+            let peso = energia.sqrt();
+            for (s, q) in soma.iter_mut().zip(quadro) {
+                *s += q / energia * peso;
+            }
+        }
+    }
+    soma
+}
+
+/// O tamanho do trecho de cada cromagrama (em amostras): o trecho `k` começa em `k * passo`.
+pub const TRECHO_DO_CROMA: usize = 8192;
+
+/// O cromagrama de cada trecho (a soma das 12 notas e a energia dele), um a cada `passo` amostras.
+pub fn croma_por_trecho(pcm: &[f32], taxa: u32, passo: usize) -> Vec<([f32; 12], f32)> {
+    const N: usize = TRECHO_DO_CROMA;
     let fft = Fft::nova(N);
     let janela: Vec<f64> =
         (0..N).map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / N as f64).cos()).collect();
@@ -80,8 +99,8 @@ pub fn croma(pcm: &[f32], taxa: u32) -> [f32; 12] {
             (midi.round() as i64).rem_euclid(12) as usize
         })
         .collect();
-    let passo = (taxa as usize / 5).max(1);
-    let mut soma = [0.0f32; 12];
+    let passo = passo.max(1);
+    let mut saida = Vec::with_capacity(pcm.len() / passo + 1);
     let (mut re, mut im) = (vec![0.0f64; N], vec![0.0f64; N]);
     let mut inicio = 0;
     while inicio + N <= pcm.len() {
@@ -97,17 +116,10 @@ pub fn croma(pcm: &[f32], taxa: u32) -> [f32; 12] {
             quadro[nota_do_bin[k]] += m;
             energia += m;
         }
-        if energia > 1e-3 {
-            // Cada trecho conta pelo formato do seu cromagrama (normalizado), com peso pela raiz do volume:
-            // trechos fortes mandam mais, sem que um só trecho decida tudo.
-            let peso = energia.sqrt();
-            for (s, q) in soma.iter_mut().zip(quadro) {
-                *s += q / energia * peso;
-            }
-        }
+        saida.push((quadro, energia));
         inicio += passo;
     }
-    soma
+    saida
 }
 
 #[cfg(test)]

@@ -1,0 +1,22 @@
+[package]
+name = "provedor-podcasts"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Provedor de podcasts para o Player (fase 3, parte 5): busca e paradas pela API pública da Apple, e os episódios pelo feed RSS de cada programa."
+
+[[bin]]
+name = "provedor-podcasts"
+path = "src/main.rs"
+
+[dependencies]
+provedores.workspace = true
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+native-tls = "0.2"
+# O feed RSS dos programas (MIT/Apache).
+roxmltree = "0.21"
+
+[lints]
+workspace = true

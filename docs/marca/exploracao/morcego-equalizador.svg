@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img"><title>Resona: morcego equalizador</title>
+<g transform="translate(0 57)"><rect x="374" y="420" width="56" height="240" rx="28" fill="#7357F6"/>
+<rect x="594" y="420" width="56" height="240" rx="28" fill="#7357F6"/>
+<rect x="290" y="360" width="56" height="220" rx="28" fill="#7357F6"/>
+<rect x="678" y="360" width="56" height="220" rx="28" fill="#7357F6"/>
+<rect x="206" y="300" width="56" height="322" rx="28" fill="#7357F6"/>
+<rect x="762" y="300" width="56" height="322" rx="28" fill="#7357F6"/>
+<rect x="122" y="250" width="56" height="272" rx="28" fill="#7357F6"/>
+<rect x="846" y="250" width="56" height="272" rx="28" fill="#7357F6"/>
+<rect x="38" y="210" width="56" height="260" rx="28" fill="#7357F6"/>
+<rect x="930" y="210" width="56" height="260" rx="28" fill="#7357F6"/>
+<rect x="469.76" y="380" width="84.48" height="320" rx="42.24" fill="#7357F6"/>
+<circle cx="512" cy="384" r="64" fill="#7357F6"/>
+<polygon points="451.2,368 462.08,249.6 508.8,336" fill="#7357F6"/>
+<polygon points="572.8,368 561.92,249.6 515.2,336" fill="#7357F6"/></g>
+</svg>

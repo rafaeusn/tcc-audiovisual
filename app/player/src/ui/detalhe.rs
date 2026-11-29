@@ -170,7 +170,7 @@ impl Player {
         corpo.child(div().px(px(self.lado_da_pagina())).pb(px(32.0)).child(conteudo))
     }
 
-    fn esqueleto_de_linhas(&self) -> Div {
+    pub(super) fn esqueleto_de_linhas(&self) -> Div {
         let c = self.cores();
         let a = 0.5 + 0.35 * super::paginas::brilho_do_esqueleto();
         let mut linhas = div().flex().flex_col().gap(px(8.0));
@@ -213,6 +213,16 @@ impl Player {
                         cx.notify();
                     }),
                 ))
+            })
+            // O rádio do artista (parecidas, sem fim), quando o serviço sabe.
+            .when(matches!(item, Item::Artista(_)) && self.sabe(item.servico(), provedores::Capacidade::Radio), |d| {
+                let alvo = item.clone();
+                d.child(self.pilula("detalhe-radio", "icones/radio.svg", "Rádio", false).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.tocar_radio(&alvo);
+                        cx.notify();
+                    },
+                )))
             })
             .map(|d| match seguir {
                 Some(s) => d.child(s),
@@ -347,6 +357,7 @@ impl Player {
         let servico = item.servico().to_string();
         let rotulo = match item {
             Item::Album(al) => nome_do_tipo(detalhe.and_then(|d| d.tipo).or(al.tipo)),
+            Item::Playlist(p) if p.podcast => "Podcast",
             Item::Playlist(_) => "Playlist",
             _ => "Artista",
         };

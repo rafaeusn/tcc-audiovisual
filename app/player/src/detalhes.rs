@@ -151,8 +151,11 @@ pub fn duracao_da_lista(detalhe: Option<&Detalhe>, faixas: &[Faixa]) -> Option<f
 pub fn dados_da_lista(ano: Option<u16>, detalhe: Option<&Detalhe>, faixas: &[Faixa]) -> Vec<String> {
     let ano = detalhe.and_then(|d| d.data.as_deref()?.get(..4).map(str::to_string)).or(ano.map(|a| a.to_string()));
     let total = detalhe.and_then(|d| d.total).map(u64::from).or((!faixas.is_empty()).then_some(faixas.len() as u64));
+    // Num podcast, as faixas são episódios.
+    let podcast = matches!(detalhe.and_then(|d| d.item.as_ref()), Some(provedores::Item::Playlist(p)) if p.podcast);
+    let (um, varios) = if podcast { ("episódio", "episódios") } else { ("música", "músicas") };
     ano.into_iter()
-        .chain(total.map(|n| quantas(n, "música", "músicas")))
+        .chain(total.map(|n| quantas(n, um, varios)))
         .chain(duracao_da_lista(detalhe, faixas).and_then(duracao))
         .collect()
 }
@@ -277,6 +280,9 @@ mod testes {
         assert!(dados_da_lista(None, None, &[]).is_empty(), "álbum que não veio");
         let uma = [faixa(200.0)];
         assert_eq!(dados_da_lista(None, None, &uma), ["1 música", "3 min"], "álbum de uma faixa");
+        let programa = provedores::Item::Playlist(provedores::Playlist { podcast: true, ..Default::default() });
+        let podcast = Detalhe { item: Some(programa), total: Some(1440), ..Detalhe::default() };
+        assert_eq!(dados_da_lista(None, Some(&podcast), &[]), ["1.440 episódios"], "num podcast, episódios");
     }
 
     #[test]

@@ -4,10 +4,19 @@
 //! decodificador lê dos pedaços já baixados e, se pula para um ponto que ainda não chegou, a thread recomeça o
 //! download dali (com `Range`, quando o servidor aceita). Os pedaços ficam na memória enquanto a música está
 //! aberta, então voltar é instantâneo. Uma queda de conexão no meio é retomada do pedaço que faltava.
+//!
+//! O download é um só por faixa no processo: o tocador e a pré-análise da mesma faixa leem dos mesmos pedaços (cada
+//! um na sua posição; quem toca tem prioridade), e a faixa largada fica na memória por [`GUARDA`] (até [`GUARDADAS`]
+//! faixas), para a pré-análise da seguinte servir depois ao tocador. Nada vai para o disco.
+//!
+//! Uma transmissão ao vivo ([`Endereco::ao_vivo`], uma rádio) não tem fim: os pedaços que ficaram para trás de quem lê
+//! saem (ficam uns [`GUARDA_AO_VIVO`]), uma conexão que fecha é reaberta e a transmissão continua de onde estiver, e
+//! uma rádio largada não é guardada (reabrir tocaria o que já passou).
 
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// O tamanho de cada pedaço baixado.
@@ -18,6 +27,14 @@ const ESPERA_MAXIMA: Duration = Duration::from_secs(30);
 const TENTATIVAS: u32 = 3;
 /// Um pedido para mais longe que isto à frente do download recomeça o download no ponto pedido.
 const SALTO: u64 = 8;
+/// Por quanto tempo os pedaços de uma faixa que ninguém mais lê ficam na memória.
+const GUARDA: Duration = Duration::from_secs(5 * 60);
+/// Quantas faixas largadas ficam guardadas ao mesmo tempo.
+const GUARDADAS: usize = 3;
+/// Numa transmissão ao vivo, quantos pedaços ficam para trás de quem lê (2 MB).
+const GUARDA_AO_VIVO: u64 = 32;
+/// Numa transmissão ao vivo, o máximo de pedaços na memória, mesmo com um leitor parado (16 MB).
+const MAXIMO_AO_VIVO: usize = 256;
 
 /// Um endereço de áudio, com os cabeçalhos que o serviço exige e, se o provedor disse, o formato.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -25,11 +42,24 @@ pub struct Endereco {
     pub url: String,
     pub cabecalhos: Vec<(String, String)>,
     pub formato: Option<String>,
+    /// O áudio em pedaços (um HLS sem cifra): o endereço e o tamanho de cada parte, em ordem. Vazio, vale `url`.
+    pub partes: Vec<(String, u64)>,
+    /// A duração que o provedor informou (em milissegundos), para quando o arquivo não diz (o MP4 em pedaços).
+    pub duracao_ms: Option<u64>,
+    /// Uma transmissão ao vivo (uma rádio): sem fim, sem pular.
+    pub ao_vivo: bool,
 }
 
 impl Endereco {
     pub fn novo(url: impl Into<String>) -> Self {
-        Self { url: url.into(), cabecalhos: Vec::new(), formato: None }
+        Self {
+            url: url.into(),
+            cabecalhos: Vec::new(),
+            formato: None,
+            partes: Vec::new(),
+            duracao_ms: None,
+            ao_vivo: false,
+        }
     }
 
     /// A extensão do formato: a que o provedor deu ou a do fim do endereço (`.../faixa.mp3?x=1` → `mp3`).
@@ -55,11 +85,22 @@ struct Estado {
     /// O tamanho total, quando o servidor diz (ou quando o download chega ao fim).
     tamanho: Option<u64>,
     blocos: HashMap<u64, Vec<u8>>,
-    /// O pedaço que o decodificador está esperando.
-    quero: Option<u64>,
+    /// O pedaço que cada leitor está esperando e se ele tem pressa (o tocador tem; a pré-análise, não).
+    querem: HashMap<u64, (u64, bool)>,
     erro: Option<String>,
-    parar: bool,
+    /// A thread que baixa é desta geração: muda quando ninguém mais lê (a thread para) ou quando outra a substitui.
+    geracao: u64,
+    /// Há uma thread da geração de agora baixando.
+    baixando: bool,
     aceita_faixas: bool,
+    /// Quantos leitores estão abertos neste download.
+    leitores: usize,
+    /// Quando o último leitor saiu (os pedaços ficam guardados por [`GUARDA`]).
+    largado_em: Option<Instant>,
+    /// Uma transmissão ao vivo: os pedaços para trás saem e a conexão que fecha é reaberta.
+    ao_vivo: bool,
+    /// O pedaço que cada leitor leu por último (no ao vivo, o que ficou para trás de todos sai).
+    lidos: HashMap<u64, u64>,
 }
 
 type Compartilhado = Arc<(Mutex<Estado>, Condvar)>;
@@ -68,10 +109,38 @@ fn travar(m: &Mutex<Estado>) -> MutexGuard<'_, Estado> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Os downloads deste processo, pelo endereço (com os cabeçalhos): o tocador e a pré-análise da mesma faixa leem do
+/// mesmo download, e a faixa largada fica guardada um tempo (a pré-análise da seguinte serve depois ao tocador).
+type Registro = HashMap<(String, Vec<(String, String)>), Compartilhado>;
+
+fn registro() -> MutexGuard<'static, Registro> {
+    static REGISTRO: OnceLock<Mutex<Registro>> = OnceLock::new();
+    REGISTRO.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Solta as faixas largadas há mais de [`GUARDA`] e, passando de [`GUARDADAS`], as largadas há mais tempo.
+fn limpar(reg: &mut Registro, agora: Instant) {
+    reg.retain(|_, c| {
+        let st = travar(&c.0);
+        // Uma rádio largada não fica: reabri-la tocaria o que já passou.
+        st.largado_em.is_none_or(|em| !st.ao_vivo && agora.duration_since(em) < GUARDA)
+    });
+    let mut largadas: Vec<_> =
+        reg.iter().filter_map(|(k, c)| travar(&c.0).largado_em.map(|em| (em, k.clone()))).collect();
+    if largadas.len() > GUARDADAS {
+        largadas.sort_by_key(|(em, _)| *em);
+        for (_, k) in largadas.iter().take(largadas.len() - GUARDADAS) {
+            reg.remove(k);
+        }
+    }
+}
+
 /// Lê uma música da internet como se fosse um arquivo (lê e pula para qualquer ponto).
 pub struct LeitorHttp {
     comp: Compartilhado,
     pos: u64,
+    id: u64,
+    pressa: bool,
 }
 
 fn agente() -> io::Result<ureq::Agent> {
@@ -92,7 +161,14 @@ struct Aberta {
 }
 
 fn pedir(agente: &ureq::Agent, e: &Endereco, de: u64) -> io::Result<Aberta> {
-    let mut pedido = agente.get(&e.url).set("Range", &format!("bytes={de}-"));
+    if !e.partes.is_empty() {
+        return pedir_partes(agente, e, de);
+    }
+    let mut pedido = agente.get(&e.url);
+    // Uma rádio não tem faixas para pedir (e há servidor que recusa o pedido com elas).
+    if !e.ao_vivo {
+        pedido = pedido.set("Range", &format!("bytes={de}-"));
+    }
     for (nome, valor) in &e.cabecalhos {
         pedido = pedido.set(nome, valor);
     }
@@ -124,6 +200,84 @@ fn pedir(agente: &ureq::Agent, e: &Endereco, de: u64) -> io::Result<Aberta> {
     }
 }
 
+/// Em que parte cai o byte `de` e quanto dentro dela (passado o fim, a última, no fim dela).
+fn parte_de(partes: &[(String, u64)], de: u64) -> (usize, u64) {
+    let mut comeco = 0u64;
+    for (i, (_, tamanho)) in partes.iter().enumerate() {
+        if de < comeco + tamanho {
+            return (i, de - comeco);
+        }
+        comeco += tamanho;
+    }
+    (partes.len().saturating_sub(1), partes.last().map_or(0, |p| p.1))
+}
+
+/// Abre a parte `i` a partir de `dentro` bytes. O corpo tem exatamente o que falta dela.
+fn abrir_parte(agente: &ureq::Agent, e: &Endereco, i: usize, dentro: u64) -> io::Result<Box<dyn Read + Send + Sync>> {
+    let Some((url, tamanho)) = e.partes.get(i) else { return Ok(Box::new(io::empty())) };
+    let falta = tamanho.saturating_sub(dentro);
+    if falta == 0 {
+        return Ok(Box::new(io::empty()));
+    }
+    let mut pedido = agente.get(url);
+    if dentro > 0 {
+        pedido = pedido.set("Range", &format!("bytes={dentro}-"));
+    }
+    for (nome, valor) in &e.cabecalhos {
+        pedido = pedido.set(nome, valor);
+    }
+    let resposta = match pedido.call() {
+        Ok(r) => r,
+        Err(ureq::Error::Status(codigo, _)) => {
+            return Err(io::Error::other(format!(
+                "o servidor respondeu {codigo} para a parte {i} de {}",
+                e.para_registro()
+            )));
+        }
+        Err(erro) => return Err(io::Error::other(erro.to_string())),
+    };
+    let ignorou_a_faixa = resposta.status() != 206 && dentro > 0;
+    let mut corpo = resposta.into_reader();
+    if ignorou_a_faixa {
+        // O servidor mandou a parte inteira: pula o que já se tem.
+        io::copy(&mut (&mut corpo).take(dentro), &mut io::sink())?;
+    }
+    Ok(Box::new(corpo.take(falta)))
+}
+
+/// As partes uma depois da outra, como um corpo só: quando uma acaba, a seguinte é aberta.
+struct Encadeado {
+    agente: ureq::Agent,
+    endereco: Endereco,
+    parte: usize,
+    atual: Box<dyn Read + Send + Sync>,
+}
+
+impl Read for Encadeado {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.atual.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            self.parte += 1;
+            if self.parte >= self.endereco.partes.len() {
+                return Ok(0);
+            }
+            self.atual = abrir_parte(&self.agente, &self.endereco, self.parte, 0)?;
+        }
+    }
+}
+
+/// Um endereço em partes: o tamanho é a soma, e pular para qualquer byte é abrir a parte dele com `Range`.
+fn pedir_partes(agente: &ureq::Agent, e: &Endereco, de: u64) -> io::Result<Aberta> {
+    let total: u64 = e.partes.iter().map(|p| p.1).sum();
+    let (parte, dentro) = parte_de(&e.partes, de);
+    let atual = abrir_parte(agente, e, parte, dentro)?;
+    let corpo = Encadeado { agente: agente.clone(), endereco: e.clone(), parte, atual };
+    Ok(Aberta { corpo: Box::new(corpo), comeca_em: de.min(total), tamanho: Some(total), aceita_faixas: true })
+}
+
 /// Baixa de uma vez um arquivo pequeno (a capa de uma faixa), até `limite` bytes.
 pub fn baixar_pequeno(url: &str, limite: u64) -> io::Result<Vec<u8>> {
     let resposta = match agente()?.get(url).call() {
@@ -135,23 +289,122 @@ pub fn baixar_pequeno(url: &str, limite: u64) -> io::Result<Vec<u8>> {
     Ok(v)
 }
 
+/// O download inteiro já está na memória.
+fn completo(st: &Estado) -> bool {
+    st.tamanho.is_some() && proximo_que_falta(st, 0).is_none()
+}
+
+/// Põe uma thread nova para baixar (a de antes, se ainda roda, para na próxima volta).
+fn iniciar_download(comp: &Compartilhado, agente: ureq::Agent, e: &Endereco, aberta: Aberta) -> io::Result<()> {
+    let geracao = {
+        let mut st = travar(&comp.0);
+        st.geracao += 1;
+        st.baixando = true;
+        st.erro = None;
+        // Ao vivo não há tamanho, mesmo que o servidor mande um (seria o fim da transmissão).
+        if st.tamanho.is_none() && !e.ao_vivo {
+            st.tamanho = aberta.tamanho;
+        }
+        st.aceita_faixas = aberta.aceita_faixas && !e.ao_vivo;
+        st.ao_vivo = e.ao_vivo;
+        st.geracao
+    };
+    let (c, e) = (comp.clone(), e.clone());
+    std::thread::Builder::new().name("tocador-rede".into()).spawn(move || baixar(&agente, &e, aberta, &c, geracao))?;
+    Ok(())
+}
+
+static PROXIMO_ID: AtomicU64 = AtomicU64::new(1);
+
 impl LeitorHttp {
-    /// Abre o endereço (a primeira resposta chega antes de voltar) e começa a baixar em segundo plano.
+    /// Abre o endereço para tocar (a primeira resposta chega antes de voltar) e começa a baixar em segundo plano. Se
+    /// a mesma faixa já está sendo baixada (ou foi há pouco), lê do mesmo download.
     pub fn abrir(e: &Endereco) -> io::Result<Self> {
+        Self::abrir_com(e, true)
+    }
+
+    /// Como [`abrir`](Self::abrir), mas sem pressa (a pré-análise): quando dois leitores esperam pedaços em lugares
+    /// diferentes, o download vai primeiro aonde o tocador está.
+    pub fn abrir_sem_pressa(e: &Endereco) -> io::Result<Self> {
+        Self::abrir_com(e, false)
+    }
+
+    fn abrir_com(e: &Endereco, pressa: bool) -> io::Result<Self> {
+        let chave = (e.url.clone(), e.cabecalhos.clone());
+        let existente = {
+            let mut reg = registro();
+            limpar(&mut reg, Instant::now());
+            reg.get(&chave).cloned()
+        };
+        let id = PROXIMO_ID.fetch_add(1, Ordering::Relaxed);
+        if let Some(comp) = existente {
+            // Entra no download que já existe; se ele parou (todos tinham saído, ou deu erro), retoma do que falta.
+            let retomar_de = {
+                let mut st = travar(&comp.0);
+                st.leitores += 1;
+                st.largado_em = None;
+                let parado = !st.baixando || st.erro.is_some();
+                (parado && !completo(&st)).then(|| {
+                    let de = if st.aceita_faixas { proximo_que_falta(&st, 0).unwrap_or(0) } else { 0 };
+                    de * PEDACO
+                })
+            };
+            // No ao vivo, quem chega começa pelo pedaço mais antigo que ainda está na memória.
+            let pos = {
+                let st = travar(&comp.0);
+                if st.ao_vivo { st.blocos.keys().min().copied().unwrap_or(0) * PEDACO } else { 0 }
+            };
+            let leitor = Self { comp: comp.clone(), pos, id, pressa };
+            log::debug!("{}: lido do download que já existia", e.para_registro());
+            if let Some(de) = retomar_de {
+                let agente = agente()?;
+                iniciar_download(&comp, agente.clone(), e, pedir(&agente, e, de)?)?;
+            }
+            return Ok(leitor);
+        }
         let agente = agente()?;
         let aberta = pedir(&agente, e, 0)?;
-        let comp: Compartilhado = Arc::new((
-            Mutex::new(Estado { tamanho: aberta.tamanho, aceita_faixas: aberta.aceita_faixas, ..Default::default() }),
-            Condvar::new(),
-        ));
-        let (c, e) = (comp.clone(), e.clone());
-        std::thread::Builder::new().name("tocador-rede".into()).spawn(move || baixar(&agente, &e, aberta, &c))?;
-        Ok(Self { comp, pos: 0 })
+        let comp: Compartilhado = Arc::new((Mutex::new(Estado { leitores: 1, ..Default::default() }), Condvar::new()));
+        // Outro leitor pode ter aberto a mesma faixa enquanto a resposta vinha: fica o primeiro.
+        let comp = {
+            let mut reg = registro();
+            match reg.get(&chave).cloned() {
+                Some(outro) => {
+                    let mut st = travar(&outro.0);
+                    st.leitores += 1;
+                    st.largado_em = None;
+                    drop(st);
+                    return Ok(Self { comp: outro, pos: 0, id, pressa });
+                }
+                None => {
+                    reg.insert(chave, comp.clone());
+                    comp
+                }
+            }
+        };
+        iniciar_download(&comp, agente, e, aberta)?;
+        Ok(Self { comp, pos: 0, id, pressa })
     }
 
     /// O tamanho total em bytes, se já se sabe.
     pub fn tamanho(&self) -> Option<u64> {
         travar(&self.comp.0).tamanho
+    }
+}
+
+/// Ao vivo: solta os pedaços que ficaram para trás de todos os leitores (menos os últimos [`GUARDA_AO_VIVO`]) e,
+/// passando de [`MAXIMO_AO_VIVO`], os mais antigos.
+fn soltar_o_passado(st: &mut Estado) {
+    if let Some(minimo) = st.lidos.values().min().copied() {
+        let corte = minimo.saturating_sub(GUARDA_AO_VIVO);
+        st.blocos.retain(|i, _| *i >= corte);
+    }
+    if st.blocos.len() > MAXIMO_AO_VIVO {
+        let mut indices: Vec<u64> = st.blocos.keys().copied().collect();
+        indices.sort_unstable();
+        for i in &indices[..indices.len() - MAXIMO_AO_VIVO] {
+            st.blocos.remove(i);
+        }
     }
 }
 
@@ -161,8 +414,14 @@ fn proximo_que_falta(st: &Estado, de: u64) -> Option<u64> {
     (de..total).find(|i| !st.blocos.contains_key(i))
 }
 
-/// A thread que baixa: enche um pedaço por vez e decide de onde continuar.
-fn baixar(agente: &ureq::Agent, e: &Endereco, primeira: Aberta, comp: &Compartilhado) {
+/// O pedaço que a thread deve buscar agora, entre os que os leitores esperam e ainda não chegaram: o de quem tem
+/// pressa primeiro e, entre iguais, o mais perto do começo.
+fn escolher_quero(querem: &HashMap<u64, (u64, bool)>, blocos: &HashMap<u64, Vec<u8>>) -> Option<u64> {
+    querem.values().filter(|(b, _)| !blocos.contains_key(b)).min_by_key(|(b, pressa)| (!pressa, *b)).map(|(b, _)| *b)
+}
+
+/// A thread que baixa: enche um pedaço por vez e decide de onde continuar. Para quando a geração muda.
+fn baixar(agente: &ureq::Agent, e: &Endereco, primeira: Aberta, comp: &Compartilhado, geracao: u64) {
     let (m, cv) = &**comp;
     let mut corpo = primeira.corpo;
     let mut bloco = primeira.comeca_em / PEDACO;
@@ -172,14 +431,16 @@ fn baixar(agente: &ureq::Agent, e: &Endereco, primeira: Aberta, comp: &Compartil
         let mut buf = Vec::with_capacity(PEDACO as usize);
         let lido = (&mut corpo).take(PEDACO).read_to_end(&mut buf);
         let mut st = travar(m);
-        if st.parar {
+        if st.geracao != geracao {
             return;
         }
         let fim_da_resposta = lido.is_err() || (buf.len() as u64) < PEDACO;
-        let chegou_ao_fim = match st.tamanho {
-            Some(t) => bloco * PEDACO + buf.len() as u64 >= t,
-            None => lido.is_ok() && (buf.len() as u64) < PEDACO,
-        };
+        // Ao vivo, nada acaba: a conexão que fechou é reaberta.
+        let chegou_ao_fim = !st.ao_vivo
+            && match st.tamanho {
+                Some(t) => bloco * PEDACO + buf.len() as u64 >= t,
+                None => lido.is_ok() && (buf.len() as u64) < PEDACO,
+            };
         // Um pedaço curto só vale quando é o último; no meio, a conexão caiu e ele é baixado de novo.
         let pedaco_bom = !buf.is_empty() && (!fim_da_resposta || chegou_ao_fim);
         if pedaco_bom {
@@ -189,13 +450,42 @@ fn baixar(agente: &ureq::Agent, e: &Endereco, primeira: Aberta, comp: &Compartil
         if chegou_ao_fim && st.tamanho.is_none() {
             st.tamanho = Some(bloco * PEDACO + st.blocos.get(&bloco).map_or(0, |b| b.len() as u64));
         }
+        if st.ao_vivo {
+            soltar_o_passado(&mut st);
+        }
         cv.notify_all();
 
-        // De onde continuar: o pedaço que o decodificador espera (se está longe), o próximo que falta ou, sem
-        // nada faltando, esperar um pedido.
+        if st.ao_vivo {
+            if !fim_da_resposta {
+                bloco += 1;
+                continue;
+            }
+            // A conexão fechou (ou caiu): reabre e segue enchendo do mesmo pedaço (o que veio pela metade se perde,
+            // e o decodificador se reencontra no próximo quadro de áudio).
+            drop(st);
+            match pedir(agente, e, 0) {
+                Ok(nova) => corpo = nova.corpo,
+                Err(err) => {
+                    falhas += 1;
+                    if falhas > TENTATIVAS {
+                        let mut st = travar(m);
+                        st.erro = Some(format!("a rádio parou de transmitir: {err}"));
+                        st.baixando = false;
+                        cv.notify_all();
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(500 * u64::from(falhas)));
+                    corpo = Box::new(io::empty());
+                }
+            }
+            continue;
+        }
+
+        // De onde continuar: o pedaço que um leitor espera (se está longe), o próximo que falta ou, sem nada
+        // faltando, esperar um pedido.
         // Sem faixas (o servidor só manda do começo), não dá para pular: o download segue em sequência.
         let aceita = st.aceita_faixas;
-        let quero = st.quero.filter(|q| !st.blocos.contains_key(q));
+        let quero = escolher_quero(&st.querem, &st.blocos);
         let seguinte = if pedaco_bom && !fim_da_resposta { bloco + 1 } else { bloco };
         let recomecar = if aceita && !fim_da_resposta && quero.is_some_and(|q| q < seguinte || q > seguinte + SALTO) {
             quero
@@ -207,6 +497,7 @@ fn baixar(agente: &ureq::Agent, e: &Endereco, primeira: Aberta, comp: &Compartil
                 }
                 if falhas > TENTATIVAS {
                     st.erro = Some(ultimo_erro.take().unwrap_or_else(|| "o servidor parou de mandar a música".into()));
+                    st.baixando = false;
                     cv.notify_all();
                     return;
                 }
@@ -216,10 +507,10 @@ fn baixar(agente: &ureq::Agent, e: &Endereco, primeira: Aberta, comp: &Compartil
                 None if st.tamanho.is_some() => {
                     // Tudo baixado: espera um pedido (que só vem se algo sumir) ou o fim.
                     loop {
-                        if st.parar {
+                        if st.geracao != geracao {
                             return;
                         }
-                        if let Some(q) = st.quero.filter(|q| !st.blocos.contains_key(q)) {
+                        if let Some(q) = escolher_quero(&st.querem, &st.blocos) {
                             break Some(q);
                         }
                         st = cv.wait_timeout(st, Duration::from_secs(1)).unwrap_or_else(PoisonError::into_inner).0;
@@ -278,9 +569,10 @@ impl Read for LeitorHttp {
                 let n = (b.len() - dentro).min(buf.len());
                 buf[..n].copy_from_slice(&b[dentro..dentro + n]);
                 self.pos += n as u64;
-                if st.quero == Some(indice) {
-                    st.quero = None;
+                if st.querem.get(&self.id).is_some_and(|(q, _)| *q == indice) {
+                    st.querem.remove(&self.id);
                 }
+                st.lidos.insert(self.id, indice);
                 return Ok(n);
             }
             if let Some(e) = &st.erro {
@@ -289,7 +581,7 @@ impl Read for LeitorHttp {
             if comeco.elapsed() > ESPERA_MAXIMA {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "a música parou de chegar"));
             }
-            st.quero = Some(indice);
+            st.querem.insert(self.id, (indice, self.pressa));
             cv.notify_all();
             st = cv.wait_timeout(st, Duration::from_millis(500)).unwrap_or_else(PoisonError::into_inner).0;
         }
@@ -313,7 +605,7 @@ impl Seek for LeitorHttp {
         // Já avisa a thread: o download vai para lá enquanto o decodificador se prepara.
         let indice = novo / PEDACO;
         if !st.blocos.contains_key(&indice) && st.tamanho.is_none_or(|t| novo < t) {
-            st.quero = Some(indice);
+            st.querem.insert(self.id, (indice, self.pressa));
             cv.notify_all();
         }
         Ok(novo)
@@ -332,7 +624,16 @@ impl symphonia::core::io::MediaSource for LeitorHttp {
 
 impl Drop for LeitorHttp {
     fn drop(&mut self) {
-        travar(&self.comp.0).parar = true;
+        let mut st = travar(&self.comp.0);
+        st.querem.remove(&self.id);
+        st.lidos.remove(&self.id);
+        st.leitores = st.leitores.saturating_sub(1);
+        if st.leitores == 0 {
+            // Ninguém mais lê: a thread para, e os pedaços ficam guardados um tempo.
+            st.geracao += 1;
+            st.baixando = false;
+            st.largado_em = Some(Instant::now());
+        }
         self.comp.1.notify_all();
     }
 }
@@ -347,12 +648,24 @@ pub(crate) mod testes {
     /// Um servidor HTTP mínimo, numa thread, que serve `dados` em `/musica` (com faixas, se `faixas`) e 404 no
     /// resto. Devolve o endereço base.
     pub(crate) fn servidor(dados: Vec<u8>, faixas: bool) -> String {
+        servidor_contando(dados, faixas, false).0
+    }
+
+    /// Como [`servidor`], e conta quantos pedidos chegaram a `/musica`. `lento`: manda 16 KB a cada 5 ms.
+    pub(crate) fn servidor_contando(
+        dados: Vec<u8>,
+        faixas: bool,
+        lento: bool,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
         let ouvinte = TcpListener::bind("127.0.0.1:0").expect("porta");
         let base = format!("http://{}", ouvinte.local_addr().expect("endereço"));
         let dados = Arc::new(dados);
+        let pedidos = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let contador = pedidos.clone();
         std::thread::spawn(move || {
             for conexao in ouvinte.incoming().flatten() {
                 let dados = dados.clone();
+                let contador = contador.clone();
                 std::thread::spawn(move || {
                     let mut leitor = BufReader::new(conexao.try_clone().expect("clone"));
                     let mut primeira = String::new();
@@ -374,6 +687,7 @@ pub(crate) mod testes {
                         let _ = conexao.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
                         return;
                     }
+                    contador.fetch_add(1, Ordering::SeqCst);
                     let total = dados.len() as u64;
                     let de = if faixas { de.min(total) } else { 0 };
                     let cabeca = if faixas {
@@ -386,11 +700,20 @@ pub(crate) mod testes {
                         format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n")
                     };
                     let _ = conexao.write_all(cabeca.as_bytes());
-                    let _ = conexao.write_all(&dados[de as usize..]);
+                    if lento {
+                        for pedaco in dados[de as usize..].chunks(16 * 1024) {
+                            if conexao.write_all(pedaco).is_err() {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                    } else {
+                        let _ = conexao.write_all(&dados[de as usize..]);
+                    }
                 });
             }
         });
-        base
+        (base, pedidos)
     }
 
     fn dados(n: usize) -> Vec<u8> {
@@ -421,6 +744,127 @@ pub(crate) mod testes {
             assert_eq!(um[0], original[300_000]);
             assert!(l.seek(SeekFrom::Current(-400_000)).is_err(), "antes do começo");
         }
+    }
+
+    #[test]
+    fn tocador_e_pre_analise_baixam_a_faixa_uma_vez() {
+        let original = dados(700_001);
+        let (base, pedidos) = servidor_contando(original.clone(), true, false);
+        let e = Endereco::novo(format!("{base}/musica"));
+        let mut tocador = LeitorHttp::abrir(&e).expect("abre");
+        let mut analise = LeitorHttp::abrir_sem_pressa(&e).expect("abre de novo");
+        let outro = std::thread::spawn(move || {
+            let mut v = Vec::new();
+            analise.read_to_end(&mut v).expect("lê");
+            v
+        });
+        let mut v = Vec::new();
+        tocador.read_to_end(&mut v).expect("lê");
+        assert!(v == original && outro.join().expect("thread") == original, "os dois leem tudo certo");
+        assert_eq!(pedidos.load(Ordering::SeqCst), 1, "um download só");
+        // Largada, a faixa fica guardada: abrir de novo não pede nada ao servidor.
+        drop(tocador);
+        let mut de_novo = LeitorHttp::abrir(&e).expect("abre do guardado");
+        de_novo.seek(SeekFrom::Start(500_000)).expect("pula");
+        let mut fim = Vec::new();
+        de_novo.read_to_end(&mut fim).expect("lê");
+        assert!(fim == original[500_000..]);
+        assert_eq!(pedidos.load(Ordering::SeqCst), 1, "veio da memória");
+    }
+
+    #[test]
+    fn largada_pela_metade_retoma_do_que_falta() {
+        let original = dados(2_000_001);
+        let (base, pedidos) = servidor_contando(original.clone(), true, true);
+        let e = Endereco::novo(format!("{base}/musica"));
+        {
+            let mut l = LeitorHttp::abrir(&e).expect("abre");
+            let mut um = vec![0u8; 100];
+            l.read_exact(&mut um).expect("lê o começo");
+        }
+        let mut l = LeitorHttp::abrir(&e).expect("abre de novo");
+        let mut v = Vec::new();
+        l.read_to_end(&mut v).expect("lê");
+        assert!(v == original, "o conteúdo bate");
+        // O servidor lento ainda estava mandando quando o primeiro saiu: o segundo retoma com um pedido novo.
+        assert_eq!(pedidos.load(Ordering::SeqCst), 2, "retoma uma vez");
+    }
+
+    #[test]
+    fn partes_viram_um_arquivo_so() {
+        let pedacos = [dados(150_001), dados(70_000), dados(200_123)];
+        let partes: Vec<(String, u64)> =
+            pedacos.iter().map(|p| (format!("{}/musica", servidor(p.clone(), true)), p.len() as u64)).collect();
+        let original: Vec<u8> = pedacos.concat();
+        let mut e = Endereco::novo("hls://teste/partes");
+        e.partes = partes;
+        let mut l = LeitorHttp::abrir(&e).expect("abre");
+        assert_eq!(l.tamanho(), Some(original.len() as u64));
+        // Pula para o meio da segunda parte e lê até o fim (atravessa a terceira).
+        l.seek(SeekFrom::Start(180_000)).expect("pula");
+        let mut fim = Vec::new();
+        l.read_to_end(&mut fim).expect("fim");
+        assert!(fim == original[180_000..], "do meio da segunda até o fim");
+        l.seek(SeekFrom::Start(0)).expect("volta");
+        let mut tudo = Vec::new();
+        l.read_to_end(&mut tudo).expect("tudo");
+        assert!(tudo == original, "as partes juntas");
+        assert_eq!(parte_de(&e.partes, 0), (0, 0));
+        assert_eq!(parte_de(&e.partes, 150_001), (1, 0));
+        assert_eq!(parte_de(&e.partes, 150_002), (1, 1));
+        assert_eq!(parte_de(&e.partes, 10_000_000), (2, 200_123), "passado o fim");
+    }
+
+    #[test]
+    fn ao_vivo_segue_depois_da_conexao_fechar_e_solta_o_passado() {
+        // Cada conexão manda 300 KB e fecha: a rádio continua, e a memória fica limitada.
+        let mut e = Endereco::novo(format!("{}/musica", servidor(dados(300_000), false)));
+        e.ao_vivo = true;
+        let mut l = LeitorHttp::abrir(&e).expect("abre");
+        assert_eq!(l.tamanho(), None, "ao vivo não tem tamanho");
+        let mut buf = vec![0u8; 32 * 1024];
+        let mut lidos = 0usize;
+        let mut maximo_na_memoria = 0usize;
+        while lidos < 3_000_000 {
+            let n = l.read(&mut buf).expect("lê sem acabar");
+            assert!(n > 0, "a transmissão não acaba");
+            lidos += n;
+            maximo_na_memoria = maximo_na_memoria.max(travar(&l.comp.0).blocos.len());
+        }
+        assert!(maximo_na_memoria <= GUARDA_AO_VIVO as usize + 4, "{maximo_na_memoria} pedaços na memória");
+        drop(l);
+        // Largada, a rádio não fica guardada: reabrir começa uma transmissão nova (do pedaço 0).
+        let l = LeitorHttp::abrir(&e).expect("reabre");
+        assert_eq!(l.pos, 0);
+    }
+
+    #[test]
+    fn quem_toca_vem_primeiro() {
+        let blocos: HashMap<u64, Vec<u8>> = [(3, vec![0])].into_iter().collect();
+        let querem: HashMap<u64, (u64, bool)> = [(1, (5, false)), (2, (40, true))].into_iter().collect();
+        assert_eq!(escolher_quero(&querem, &blocos), Some(40), "o tocador, mesmo mais longe");
+        let querem: HashMap<u64, (u64, bool)> =
+            [(1, (9, false)), (2, (5, false)), (3, (3, true))].into_iter().collect();
+        assert_eq!(escolher_quero(&querem, &blocos), Some(5), "o pedaço 3 já chegou; entre iguais, o mais perto");
+        assert_eq!(escolher_quero(&HashMap::new(), &blocos), None);
+    }
+
+    #[test]
+    fn guarda_poucas_faixas_largadas() {
+        let mut reg = Registro::new();
+        let agora = Instant::now();
+        for i in 0..5u64 {
+            let estado = Estado { largado_em: Some(agora - Duration::from_secs(i)), ..Default::default() };
+            reg.insert((format!("faixa{i}"), Vec::new()), Arc::new((Mutex::new(estado), Condvar::new())));
+        }
+        let aberta = Estado { leitores: 1, ..Default::default() };
+        reg.insert(("aberta".into(), Vec::new()), Arc::new((Mutex::new(aberta), Condvar::new())));
+        limpar(&mut reg, agora);
+        let mut ficaram: Vec<String> = reg.keys().map(|k| k.0.clone()).collect();
+        ficaram.sort();
+        assert_eq!(ficaram, ["aberta", "faixa0", "faixa1", "faixa2"], "as 3 largadas há menos tempo e a aberta");
+        limpar(&mut reg, agora + GUARDA);
+        assert_eq!(reg.len(), 1, "passado o tempo, só a aberta");
     }
 
     #[test]

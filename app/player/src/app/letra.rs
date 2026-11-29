@@ -165,11 +165,12 @@ impl Player {
 
     /// Quanto falta para o próximo drop da música local pré-analisada que está tocando.
     pub(crate) fn drop_em_s(&self) -> Option<f32> {
-        if !self.origem_local || !self.local.situacao.tocando {
+        let tocando = if self.origem_local { self.local.situacao.tocando } else { self.outro.tocando };
+        if !tocando {
             return None;
         }
-        let analise = self.local.analise_atual()?;
-        let t = self.local.situacao.posicao_s;
+        let analise = self.analise_em_uso()?;
+        let t = self.tempo_da_analise()?;
         analise.proximo_drop(t).map(|d| (d - t) as f32)
     }
 

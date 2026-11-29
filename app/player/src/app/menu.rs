@@ -22,6 +22,8 @@ pub(crate) enum AoChegar {
     Tocar,
     Aleatorio,
     PorNaFila,
+    /// O rádio: as parecidas chegaram (a semente fica em `Player::radio`).
+    Radio,
 }
 
 impl Player {
@@ -42,7 +44,7 @@ impl Player {
             self.espacos()
                 .into_iter()
                 .filter_map(|(e, nome)| match e {
-                    Espaco::Servico(s) if s != menos && self.sabe(&s, Capacidade::Busca) => Some((s, nome)),
+                    Espaco::Servico(s) if s != menos && self.catalogo_de_musica(&s) => Some((s, nome)),
                     _ => None,
                 })
                 .collect()
@@ -76,6 +78,7 @@ impl Player {
             c.toca = remoto.quem_toca(servico) != QuemToca::Ninguem;
             c.sabe_album = self.sabe(servico, Capacidade::Album);
             c.sabe_artista = self.sabe(servico, Capacidade::Artista);
+            c.sabe_radio = self.sabe(servico, Capacidade::Radio);
         }
         match alvo {
             Alvo::Faixa { faixa, tambem, .. } => {
@@ -164,6 +167,7 @@ impl Player {
     pub(super) fn fazer_com_as_faixas(&mut self, faixas: &[Faixa], fazer: AoChegar) {
         match fazer {
             AoChegar::Tocar => self.tocar_faixas(faixas, 0),
+            AoChegar::Radio => self.comecar_radio(faixas),
             AoChegar::Aleatorio => {
                 if !self.local.fila.aleatorio {
                     self.local.alternar_aleatorio();
@@ -236,6 +240,7 @@ impl Player {
                 self.abrir_janela_playlist(vec![m], false);
             }
             Acao::Salvar => self.salvar_com_aviso(&item),
+            Acao::TocarRadio => self.tocar_radio(&item),
             Acao::VerFaixa => self.abrir_rota(Rota::Faixa(item)),
             Acao::IrAoAlbum => {
                 if let Some(rota) = rota_do_album(&faixa, self.sabe(&faixa.servico, Capacidade::Album)) {
@@ -272,6 +277,7 @@ impl Player {
             Acao::Tocar => self.com_as_faixas(item, AoChegar::Tocar),
             Acao::Aleatorio => self.com_as_faixas(item, AoChegar::Aleatorio),
             Acao::PorNaFila => self.com_as_faixas(item, AoChegar::PorNaFila),
+            Acao::TocarRadio => self.tocar_radio(item),
             Acao::Salvar => self.salvar_com_aviso(item),
             Acao::Fixar(fixar) => {
                 self.fixar_item(item, *fixar);

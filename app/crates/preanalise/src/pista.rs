@@ -4,7 +4,8 @@
 //! 1. Espectrograma em 64 bandas logarítmicas a cada 10 ms e fluxo espectral (SuperFlux simplificado).
 //! 2. Ataques: picos do fluxo acima da média local.
 //! 3. Andamento por autocorrelação (com preferência por volta de 120 BPM) e batidas por programação dinâmica
-//!    (Ellis 2007, o princípio do librosa). Clareza do pulso a cada trecho. Tempo forte do compasso (4/4).
+//!    (Ellis 2007, o princípio do librosa). Clareza do pulso a cada trecho. O compasso (3 ou 4 tempos, pelos
+//!    acentos e pela harmonia que se repete) e o tempo forte.
 //! 4. Descritores a 10 Hz (sonoridade K-ponderada, pulso, ruído, espectro cheio, fluxo, grave, brilho) e a
 //!    energia, com os pesos calibrados.
 //! 5. Trechos pela novidade (o quanto os descritores mudam), com a fronteira presa ao tempo forte.
@@ -501,6 +502,132 @@ pub struct Linha {
     pub ataques: Vec<Ataque>,
     pub drops: Vec<Drop>,
     pub secoes: Vec<Secao>,
+    pub metrica: Metrica,
+}
+
+/// O compasso da música: quantos tempos, em que batida cai o primeiro tempo forte e as provas da escolha (a favor
+/// do ternário quando positivas).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Metrica {
+    pub tempos: u8,
+    pub fase: usize,
+    /// Os acentos (grave, ataque e mudança de harmonia) se repetem a cada 3 batidas mais do que a cada 4: a
+    /// correlação a 3 menos a 4.
+    pub acento: f32,
+    /// O tempo forte se destaca mais em 3 do que em 4 (em desvios do acento).
+    pub contraste: f32,
+}
+
+/// O cromagrama de cada batida (normalizado; zero onde não há som), dos trechos cujo meio cai nela.
+fn croma_das_batidas(tempos: &[f64], trechos: &[([f32; 12], f32)], passo_s: f64, trecho_s: f64) -> Vec<[f32; 12]> {
+    let mut saida = vec![[0.0f32; 12]; tempos.len()];
+    let mut i = 0;
+    for (k, (quadro, energia)) in trechos.iter().enumerate() {
+        let meio = k as f64 * passo_s + trecho_s / 2.0;
+        if *energia <= 1e-3 || tempos.is_empty() || meio < tempos[0] {
+            continue;
+        }
+        while i + 1 < tempos.len() && tempos[i + 1] <= meio {
+            i += 1;
+        }
+        let peso = energia.sqrt();
+        for (s, q) in saida[i].iter_mut().zip(quadro) {
+            *s += q / energia * peso;
+        }
+    }
+    for c in &mut saida {
+        let norma = c.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if norma > 1e-6 {
+            c.iter_mut().for_each(|v| *v /= norma);
+        }
+    }
+    saida
+}
+
+fn cosseno(a: &[f32; 12], b: &[f32; 12]) -> Option<f32> {
+    let (na, nb) = (a.iter().any(|v| *v != 0.0), b.iter().any(|v| *v != 0.0));
+    (na && nb).then(|| a.iter().zip(b).map(|(x, y)| x * y).sum())
+}
+
+/// Correlação (Pearson) de uma sequência com ela mesma `l` passos depois.
+fn autocorrelacao(x: &[f32], l: usize) -> f32 {
+    if x.len() <= l + 2 {
+        return 0.0;
+    }
+    let (a, b) = (&x[..x.len() - l], &x[l..]);
+    let n = a.len() as f32;
+    let (ma, mb) = (a.iter().sum::<f32>() / n, b.iter().sum::<f32>() / n);
+    let (mut cov, mut va, mut vb) = (0.0f32, 0.0f32, 0.0f32);
+    for (p, q) in a.iter().zip(b) {
+        cov += (p - ma) * (q - mb);
+        va += (p - ma) * (p - ma);
+        vb += (q - mb) * (q - mb);
+    }
+    if va <= 1e-12 || vb <= 1e-12 { 0.0 } else { cov / (va * vb).sqrt() }
+}
+
+/// O quanto o melhor tempo forte se destaca (em desvios) num compasso de `m` tempos, e em que fase.
+fn contraste_do_forte(a: &[f32], m: usize) -> (f32, usize) {
+    if a.len() < 2 * m {
+        return (0.0, 0);
+    }
+    let n = a.len() as f32;
+    let media = a.iter().sum::<f32>() / n;
+    let dp = (a.iter().map(|v| (v - media) * (v - media)).sum::<f32>() / n).sqrt().max(1e-6);
+    (0..m)
+        .map(|p| {
+            let fase: Vec<f32> = a.iter().skip(p).step_by(m).copied().collect();
+            ((fase.iter().sum::<f32>() / fase.len() as f32 - media) / dp, p)
+        })
+        .fold((f32::MIN, 0), |melhor, c| if c.0 > melhor.0 { c } else { melhor })
+}
+
+/// Padroniza uma sequência (média 0, desvio 1).
+fn padronizar(x: &[f32]) -> Vec<f32> {
+    let n = x.len().max(1) as f32;
+    let media = x.iter().sum::<f32>() / n;
+    let dp = (x.iter().map(|v| (v - media) * (v - media)).sum::<f32>() / n).sqrt().max(1e-6);
+    x.iter().map(|v| (v - media) / dp).collect()
+}
+
+/// O compasso. `picos` é (ataque, grave) em cada batida e `croma` o cromagrama de cada uma. O tempo forte de 4
+/// tempos é o de sempre (a fase com mais grave e ataque); 3 tempos só quando os acentos se repetem a cada 3 e o
+/// tempo forte se destaca mais em 3.
+pub fn metrica(picos: &[(f32, f32)], croma: &[[f32; 12]]) -> Metrica {
+    // 4/4: a fase com mais grave e ataque (a regra calibrada de antes).
+    let (mut fase4, mut melhor) = (0usize, -1.0f32);
+    for p in 0..4 {
+        let s: f32 = (p..picos.len()).step_by(4).map(|i| picos[i].1 * 1.5 + picos[i].0).sum();
+        if s > melhor {
+            melhor = s;
+            fase4 = p;
+        }
+    }
+    let quatro = Metrica { tempos: 4, fase: fase4, ..Default::default() };
+    if picos.len() < 24 || croma.len() != picos.len() {
+        return quatro;
+    }
+    // O acento de cada batida: o grave, o ataque e a mudança de harmonia que entra nela.
+    let grave = padronizar(&picos.iter().map(|p| p.1).collect::<Vec<_>>());
+    let ataque = padronizar(&picos.iter().map(|p| p.0).collect::<Vec<_>>());
+    let mudanca: Vec<f32> = (0..croma.len())
+        .map(|i| if i == 0 { 0.0 } else { cosseno(&croma[i - 1], &croma[i]).map_or(0.0, |c| 1.0 - c) })
+        .collect();
+    let mudanca = padronizar(&mudanca);
+    // A mudança de harmonia separa melhor (os acordes trocam no tempo forte): com ela, uma valsa sobe e uma 4/4 desce.
+    let acento: Vec<f32> = (0..picos.len()).map(|i| 1.5 * grave[i] + ataque[i] + mudanca[i]).collect();
+    let (c3, fase3) = contraste_do_forte(&acento, 3);
+    let (c4, _) = contraste_do_forte(&acento, 4);
+    let m = Metrica { acento: autocorrelacao(&acento, 3) - autocorrelacao(&acento, 4), contraste: c3 - c4, ..quatro };
+    if ternario(&m) { Metrica { tempos: 3, fase: fase3, ..m } } else { m }
+}
+
+/// A regra do ternário, conferida em 21 músicas pelo exemplo `compasso`: nas 10 em 4/4, o acento ficou até 0,24 e o
+/// contraste abaixo de 0; das 10 ternárias (valsas, 6/8 e 12/8), 6 passaram, com acento a partir de 0,32 e contraste a
+/// partir de 0,11. As outras ficam em 4, como antes: o andamento lido como uma batida por compasso, as orquestrais com
+/// andamento solto e um jazz rápido. Na dúvida, 4.
+fn ternario(m: &Metrica) -> bool {
+    m.acento > 0.25 && m.contraste > 0.05
 }
 
 /// A análise completa. `pcm` em mono (a soma -3 dB dos canais, como o ffmpeg faz, que é o nível em que a
@@ -538,21 +665,29 @@ pub fn analisar_pcm(pcm: &[f32], taxa: u32, parar: &dyn Fn() -> bool) -> Option<
     let clareza_em = |t: f64| clar[((t / 0.5).round().max(0.0) as usize).min(clar.len().saturating_sub(1))];
     let tempos: Vec<f64> = idx_batidas.iter().map(|&b| f64::from(b as f32 / fps)).collect();
     let confs: Vec<f32> = tempos.iter().map(|&t| smoothstep(0.1, 0.45, clareza_em(t))).collect();
-    // Tempo forte (4/4): a fase com mais grave e ataque.
-    let (mut fase_forte, mut melhor) = (0usize, -1.0f32);
-    for p in 0..4 {
-        let s: f32 = (p..picos.len()).step_by(4).map(|i| picos[i].1 * 1.5 + picos[i].0).sum();
-        if s > melhor {
-            melhor = s;
-            fase_forte = p;
-        }
+    // O compasso e o tempo forte.
+    let passo_do_croma = (taxa as usize / 10).max(1);
+    let croma = if pulso {
+        croma_das_batidas(
+            &tempos,
+            &crate::tom::croma_por_trecho(pcm, taxa, passo_do_croma),
+            passo_do_croma as f64 / f64::from(taxa),
+            crate::tom::TRECHO_DO_CROMA as f64 / f64::from(taxa),
+        )
+    } else {
+        Vec::new()
+    };
+    if parar() {
+        return None;
     }
+    let metrica = metrica(&picos, &croma);
+    let (tempos_no_compasso, fase_forte) = (usize::from(metrica.tempos), metrica.fase);
     let escala_pico = percentil(picos.iter().map(|p| p.0), 0.9) + 1e-9;
     let batidas: Vec<Batida> = (0..tempos.len())
         .map(|i| Batida {
             t: tempos[i],
             forca: clamp01(picos[i].0 / escala_pico) * confs[i],
-            forte: i >= fase_forte && (i - fase_forte) % 4 == 0,
+            forte: i >= fase_forte && (i - fase_forte) % tempos_no_compasso == 0,
         })
         .collect();
     let clareza_da_batida = if confs.is_empty() { 0.0 } else { percentil(confs.iter().copied(), 0.5) };
@@ -835,6 +970,7 @@ pub fn analisar_pcm(pcm: &[f32], taxa: u32, parar: &dyn Fn() -> bool) -> Option<
         ataques,
         drops,
         secoes,
+        metrica,
     })
 }
 
@@ -896,5 +1032,84 @@ mod testes {
         let batidas = batidas_dp(&odf, 100.0, bpm);
         assert!(batidas.len() > 60, "{} batidas", batidas.len());
         assert!(batidas.windows(2).all(|w| (w[1] - w[0]).abs_diff(40) <= 1), "batidas no pulso");
+    }
+
+    /// Uma música sintética a 150 BPM (0,4 s por tempo), com `tempos` tempos por compasso: no 1, um bumbo forte e
+    /// um acorde novo; nos outros, um estalo agudo.
+    fn compassos(tempos: usize, segundos: f32) -> Vec<f32> {
+        let taxa = 44_100.0f32;
+        let tempo_s = 0.4f32;
+        let acordes = [[261.6, 329.6, 392.0], [349.2, 440.0, 523.3], [392.0, 493.9, 587.3], [220.0, 261.6, 329.6]];
+        (0..(taxa * segundos) as usize)
+            .map(|i| {
+                let t = i as f32 / taxa;
+                let batida = (t / tempo_s) as usize;
+                let dentro = t - batida as f32 * tempo_s;
+                let compasso = batida / tempos;
+                let no_compasso = batida % tempos;
+                let acorde = acordes[compasso % acordes.len()];
+                let mut v: f32 = acorde.iter().map(|f| (std::f32::consts::TAU * f * t).sin()).sum::<f32>() * 0.05;
+                if no_compasso == 0 {
+                    v += 0.8 * (std::f32::consts::TAU * 55.0 * dentro).sin() * (-dentro / 0.08).exp();
+                } else {
+                    v += 0.25 * (std::f32::consts::TAU * 3500.0 * dentro).sin() * (-dentro / 0.015).exp();
+                }
+                v
+            })
+            .collect()
+    }
+
+    /// Os instantes dos tempos fortes e se todos caem no 1 de um compasso de `tempos` tempos.
+    fn fortes_no_um(linha: &Linha, tempos: usize) -> (Vec<f64>, bool) {
+        let compasso = 0.4 * tempos as f64;
+        let fortes: Vec<f64> = linha.batidas.iter().filter(|b| b.forte).map(|b| b.t).collect();
+        let no_um = fortes.iter().all(|t| {
+            let resto = t.rem_euclid(compasso);
+            resto < 0.06 || resto > compasso - 0.06
+        });
+        (fortes, no_um)
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn valsa_tem_tres_tempos_e_o_forte_no_um() {
+        let linha = analisar_pcm(&compassos(3, 40.0), 44_100, &|| false).expect("analisa");
+        assert!((linha.bpm - 150.0).abs() < 3.0, "bpm {}", linha.bpm);
+        assert_eq!(linha.metrica.tempos, 3, "{:?}", linha.metrica);
+        let (fortes, no_um) = fortes_no_um(&linha, 3);
+        assert!(fortes.len() > 25, "{} fortes", fortes.len());
+        assert!(no_um, "o forte cai no bumbo: {fortes:?}");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn quatro_por_quatro_continua_em_quatro() {
+        let linha = analisar_pcm(&compassos(4, 40.0), 44_100, &|| false).expect("analisa");
+        assert_eq!(linha.metrica.tempos, 4, "{:?}", linha.metrica);
+        let (fortes, no_um) = fortes_no_um(&linha, 4);
+        assert!(fortes.len() > 20, "{} fortes", fortes.len());
+        assert!(no_um, "o forte cai no bumbo: {fortes:?}");
+    }
+
+    #[test]
+    fn poucas_batidas_ou_sem_acento_ficam_em_quatro() {
+        assert_eq!(metrica(&[(1.0, 1.0); 10], &[[0.0; 12]; 10]).tempos, 4, "poucas batidas");
+        let croma = vec![[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]; 120];
+        assert_eq!(metrica(&[(0.5, 0.5); 120], &croma).tempos, 4, "tudo igual: na dúvida, 4");
+        // Um acento a cada 3, sem cromagrama (sem pulso): continua 4, porque falta a prova da harmonia.
+        let picos: Vec<(f32, f32)> = (0..120).map(|i| if i % 3 == 0 { (1.0, 1.0) } else { (0.2, 0.0) }).collect();
+        assert_eq!(metrica(&picos, &[]).tempos, 4);
+        // Com o cromagrama de cada batida, o mesmo acento vira 3 tempos, com o forte na fase certa.
+        let croma: Vec<[f32; 12]> = (0..121)
+            .map(|i| {
+                let mut c = [0.0; 12];
+                c[(i / 3) % 4 * 2] = 1.0;
+                c
+            })
+            .skip(1)
+            .collect();
+        let picos: Vec<(f32, f32)> = (0..120).map(|i| if i % 3 == 2 { (1.0, 1.0) } else { (0.2, 0.0) }).collect();
+        let m = metrica(&picos, &croma);
+        assert_eq!((m.tempos, m.fase), (3, 2), "{m:?}");
     }
 }

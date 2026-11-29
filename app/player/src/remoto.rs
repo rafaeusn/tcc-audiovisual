@@ -51,8 +51,13 @@ const VALIDADE_DA_PAGINA: Duration = Duration::from_secs(10 * 60);
 /// Quantas vezes seguidas um provedor que fechou é reaberto.
 const REABERTURAS: u32 = 3;
 /// Os provedores que vêm com o app (serviço, nome, programa ao lado do `player.exe`).
-pub const EMBUTIDOS: [(&str, &str, &str); 2] =
-    [("youtube-music", "YouTube Music", "provedor-youtube-music.exe"), ("spotify", "Spotify", "provedor-spotify.exe")];
+pub const EMBUTIDOS: [(&str, &str, &str); 5] = [
+    ("youtube-music", "YouTube Music", "provedor-youtube-music.exe"),
+    ("spotify", "Spotify", "provedor-spotify.exe"),
+    ("soundcloud", "SoundCloud", "provedor-soundcloud.exe"),
+    ("radios", "Rádios", "provedor-radios.exe"),
+    ("podcasts", "Podcasts", "provedor-podcasts.exe"),
+];
 
 /// De quanto em quanto tempo perguntar a conta enquanto ela está `entrando` (a pessoa aprova no navegador).
 const PERGUNTA_DA_CONTA: Duration = Duration::from_secs(2);
@@ -143,6 +148,16 @@ pub enum PedidoDePagina {
     Biblioteca {
         servico: String,
     },
+    /// As parecidas com uma faixa (o rádio dela).
+    RadioDaFaixa {
+        servico: String,
+        id: String,
+    },
+    /// As parecidas com um artista (o rádio dele).
+    RadioDoArtista {
+        servico: String,
+        id: String,
+    },
 }
 
 impl PedidoDePagina {
@@ -152,7 +167,9 @@ impl PedidoDePagina {
             | Self::Biblioteca { servico }
             | Self::Album { servico, .. }
             | Self::Artista { servico, .. }
-            | Self::Playlist { servico, .. } => servico,
+            | Self::Playlist { servico, .. }
+            | Self::RadioDaFaixa { servico, .. }
+            | Self::RadioDoArtista { servico, .. } => servico,
         }
     }
 
@@ -164,6 +181,7 @@ impl PedidoDePagina {
             Self::Artista { .. } => Capacidade::Artista,
             Self::Playlist { .. } => Capacidade::Playlists,
             Self::Biblioteca { .. } => Capacidade::Biblioteca,
+            Self::RadioDaFaixa { .. } | Self::RadioDoArtista { .. } => Capacidade::Radio,
         }
     }
 }
@@ -293,7 +311,8 @@ enum Tarefa {
         nome: String,
         chave: String,
     },
-    Entrar,
+    /// Entrar na conta, com o que a pessoa colou (quando o login é colando).
+    Entrar(Option<Segredo>),
     Sair,
     /// Só para reabrir um provedor que fechou.
     Acordar,
@@ -339,7 +358,14 @@ pub fn musica_de(f: &Faixa, fonte: &str) -> Musica {
 /// A fonte que o provedor deu, no formato do tocador.
 fn endereco_de(fonte: Fonte) -> Result<tocador::Endereco, String> {
     match fonte {
-        Fonte::Endereco { url, cabecalhos, formato, .. } => Ok(tocador::Endereco { url, cabecalhos, formato }),
+        Fonte::Endereco { url, cabecalhos, formato, partes, duracao_s, ao_vivo } => Ok(tocador::Endereco {
+            url,
+            cabecalhos,
+            formato,
+            partes: partes.into_iter().map(|p| (p.url, p.tamanho)).collect(),
+            duracao_ms: duracao_s.filter(|d| d.is_finite() && *d > 0.0).map(|d| (d * 1000.0) as u64),
+            ao_vivo,
+        }),
         // Quem toca sozinho é acompanhado pelo tocador do serviço (`externo.rs`), e não por um endereço.
         Fonte::TocaSozinho { .. } => Err("este provedor não deu um endereço para tocar".into()),
     }
@@ -891,9 +917,10 @@ impl Remoto {
     }
 
     /// Começa o login no serviço (o provedor abre o navegador); a conta muda em [`InfoDoProvedor::conta`].
-    pub fn entrar(&self, servico: &str) {
+    /// Entra na conta do serviço (com o que a pessoa colou, quando o login é colando).
+    pub fn entrar(&self, servico: &str, chave: Option<String>) {
         if let Some(t) = self.trabalhadores.get(servico) {
-            let _ = t.tarefas.send(Tarefa::Entrar);
+            let _ = t.tarefas.send(Tarefa::Entrar(chave.map(Segredo)));
         }
     }
 
@@ -1090,7 +1117,7 @@ fn trabalhar(
                 Err(_) => break,
             },
         };
-        if matches!(tarefa, Some(Tarefa::Entrar | Tarefa::Acordar)) {
+        if matches!(tarefa, Some(Tarefa::Entrar(_) | Tarefa::Acordar)) {
             // A pessoa pediu: vale tentar abrir de novo um provedor que desistiu de reabrir.
             reaberturas = 0;
         }
@@ -1198,6 +1225,12 @@ fn trabalhar(
                             PedidoDePagina::Playlist { id, .. } => {
                                 p.pagina(CorpoDoPedido::Playlist { playlist: id.clone() }, PRAZO).map(com_detalhe)
                             }
+                            PedidoDePagina::RadioDaFaixa { id, .. } => p
+                                .itens(CorpoDoPedido::Radio { faixa: Some(id.clone()), artista: None }, PRAZO)
+                                .map(|i| PaginaRemota::Itens(i, None)),
+                            PedidoDePagina::RadioDoArtista { id, .. } => p
+                                .itens(CorpoDoPedido::Radio { faixa: None, artista: Some(id.clone()) }, PRAZO)
+                                .map(|i| PaginaRemota::Itens(i, None)),
                         };
                         resposta.unwrap_or_else(|e| PaginaRemota::Erro(format!("{nome}: {}", motivo(&e))))
                     }
@@ -1244,9 +1277,9 @@ fn trabalhar(
                 travar(estado).artistas.insert(chave, achado);
                 versao.fetch_add(1, Ordering::Release);
             }
-            Tarefa::Entrar => {
+            Tarefa::Entrar(chave) => {
                 let conta = match vivo {
-                    Some(p) if p.apresentacao().sabe(Capacidade::Conta) => match p.entrar(PRAZO) {
+                    Some(p) if p.apresentacao().sabe(Capacidade::Conta) => match p.entrar(chave, PRAZO) {
                         Ok(()) => {
                             acompanhar_ate = Some(Instant::now() + ACOMPANHAR_A_CONTA);
                             perguntou = Instant::now();
@@ -1437,7 +1470,7 @@ mod testes {
         let pedido = PedidoDePagina::Album { servico: "exemplo".into(), id: "x".into() };
         let velha = (Instant::now(), Arc::new(PaginaRemota::Erro("velho".into())));
         travar(&r.estado).paginas.insert(pedido.clone(), velha);
-        r.entrar("exemplo");
+        r.entrar("exemplo", None);
         assert!(esperar(&mut r, |r| conta_de(r).situacao == SituacaoDaConta::Dentro), "{:?}", r.provedores);
         assert_eq!(conta_de(&r).nome.as_deref(), Some("exemplo"));
         assert!(!travar(&r.estado).paginas.contains_key(&pedido), "a conta mudou: as páginas são pedidas de novo");
@@ -1451,14 +1484,14 @@ mod testes {
     fn provedor_que_cai_no_login_volta_para_fora_com_o_motivo() {
         let Some((mut r, raiz)) = com_o_exemplo("conta-cai", "\"--conta\", \"--cai\"") else { return };
         assert!(abriu_com_conta(&mut r));
-        r.entrar("exemplo");
+        r.entrar("exemplo", None);
         // Sem mais nenhuma tarefa: a tela não pode ficar esperando um provedor que fechou.
         assert!(
             esperar(&mut r, |r| conta_de(r).situacao == SituacaoDaConta::Fora && conta_de(r).erro.is_some()),
             "{:?}",
             conta_de(&r)
         );
-        r.entrar("exemplo");
+        r.entrar("exemplo", None);
         assert!(esperar(&mut r, |r| conta_de(r).situacao == SituacaoDaConta::Dentro), "dá para tentar de novo");
         drop(r);
         let _ = std::fs::remove_dir_all(&raiz);
@@ -1468,7 +1501,7 @@ mod testes {
     fn provedor_reaberto_ainda_entrando_continua_acompanhado() {
         let Some((mut r, raiz)) = com_o_exemplo("conta-volta", "\"--conta\", \"--cai\", \"--volta\"") else { return };
         assert!(abriu_com_conta(&mut r));
-        r.entrar("exemplo");
+        r.entrar("exemplo", None);
         assert!(esperar(&mut r, |r| conta_de(r).situacao == SituacaoDaConta::Dentro), "{:?}", conta_de(&r));
         drop(r);
         let _ = std::fs::remove_dir_all(&raiz);
@@ -1489,10 +1522,23 @@ mod testes {
     }
 
     #[test]
+    fn o_radio_da_faixa_vem_como_pagina_sem_a_semente() {
+        let Some((mut r, raiz)) = com_o_exemplo("radio", "") else { return };
+        let pedido = PedidoDePagina::RadioDaFaixa { servico: "exemplo".into(), id: "1".into() };
+        r.abrir_pagina(pedido.clone());
+        assert!(esperar(&mut r, |r| matches!(
+            r.pagina(&pedido).as_deref(),
+            Some(PaginaRemota::Itens(i, _)) if !i.is_empty() && i.iter().all(|x| x.faixa().is_some_and(|f| f.id != "1"))
+        )));
+        drop(r);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
     fn erro_de_pagina_atualiza_a_conta() {
         let Some((mut r, raiz)) = com_o_exemplo("revogada", "\"--conta\", \"--revoga\"") else { return };
         assert!(abriu_com_conta(&mut r));
-        r.entrar("exemplo");
+        r.entrar("exemplo", None);
         assert!(esperar(&mut r, |r| conta_de(r).situacao == SituacaoDaConta::Dentro));
         r.abrir_pagina(PedidoDePagina::Biblioteca { servico: "exemplo".into() });
         assert!(esperar(&mut r, |r| conta_de(r).situacao == SituacaoDaConta::Fora), "a tela mostra o convite de novo");
@@ -1505,7 +1551,7 @@ mod testes {
     fn erro_de_busca_atualiza_a_conta() {
         let Some((mut r, raiz)) = com_o_exemplo("revogada-busca", "\"--conta\", \"--revoga\"") else { return };
         assert!(abriu_com_conta(&mut r));
-        r.entrar("exemplo");
+        r.entrar("exemplo", None);
         assert!(esperar(&mut r, |r| conta_de(r).situacao == SituacaoDaConta::Dentro));
         r.buscar("qualquer");
         assert!(esperar(&mut r, |r| conta_de(r).situacao == SituacaoDaConta::Fora), "o convite volta");

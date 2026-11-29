@@ -191,7 +191,7 @@ impl Player {
         let mut corpo = div().flex().flex_col().gap(px(32.0));
         // Fora da conta, o convite para entrar (a busca do serviço vem com a conta).
         for (k, (s, _)) in servicos.iter().enumerate() {
-            if let Some(cartao) = self.cartao_da_conta(s, tudo, 100 + k, cx) {
+            if let Some(cartao) = self.cartao_da_conta(s, tudo, 100 + k, false, cx) {
                 corpo = corpo.child(cartao);
             }
         }

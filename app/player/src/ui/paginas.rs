@@ -394,17 +394,24 @@ impl Player {
 
     /// O cartão de entrar na conta do serviço, enquanto fora dela (ou entrando). `compacto` (em Tudo) é uma linha.
     /// `None` quando o serviço não tem conta ou já está dentro.
+    /// O convite para entrar na conta. `na_biblioteca`: a página é a Biblioteca, o único lugar onde aparece o de uma conta
+    /// opcional (o serviço funciona sem ela, e as outras páginas seguem com as músicas dele).
     pub(super) fn cartao_da_conta(
         &self,
         servico: &str,
         compacto: bool,
         n: usize,
+        na_biblioteca: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         use crate::contas::{Aviso, aviso_da_conta};
         let info = self.local.remoto.provedores.iter().find(|p| p.servico == servico)?;
         let aviso = aviso_da_conta(info.conta.as_ref());
         if aviso == Aviso::Nada {
+            return None;
+        }
+        let (colar, opcional) = info.conta.as_ref().map_or((false, false), |c| (c.colar, c.opcional));
+        if opcional && !na_biblioteca {
             return None;
         }
         let c = self.cores();
@@ -442,12 +449,36 @@ impl Player {
                         cx.notify();
                     },
                 ))),
+            _ if colar => div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(12.0))
+                .child(pilula("conta-colar", "Colar os cookies copiados".into(), true).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.entrar_na_conta(&alvo, cx);
+                        cx.notify();
+                    },
+                )))
+                .child(
+                    pilula("conta-abrir", format!("Abrir o {nome}"), false)
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.open_url("https://music.youtube.com"))),
+                ),
             _ => div().child(pilula("conta-entrar", format!("Entrar no {nome}"), true).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
-                    this.local.remoto.entrar(&alvo);
+                    this.entrar_na_conta(&alvo, cx);
                     cx.notify();
                 },
             ))),
+        };
+        let explicacao = if colar {
+            format!(
+                "Abra o {nome} no navegador, já na sua conta. Aperte F12, vá em Rede, escolha um pedido a music.youtube.com \
+                 e copie o valor do cabeçalho Cookie. Depois volte e cole aqui: ele fica cifrado neste computador e só vai \
+                 ao {nome}. Para não perder a sessão, copie de uma janela anônima e feche-a depois."
+            )
+        } else {
+            "Abre o navegador; quem entra é você. A senha não passa pelo Player.".to_string()
         };
         let erro = match &aviso {
             Aviso::Entrar { erro: Some(e) } => Some(medidas::apoio().text_color(c.texto_2).child(e.clone())),
@@ -484,11 +515,7 @@ impl Player {
                 .gap(px(14.0))
                 .children(logo)
                 .child(medidas::secao().child(format!("Entre na sua conta do {nome}")))
-                .child(
-                    medidas::apoio()
-                        .text_color(c.texto_2)
-                        .child("Abre o navegador; quem entra é você. A senha não passa pelo Player."),
-                )
+                .child(medidas::apoio().text_color(c.texto_2).child(explicacao))
                 .child(acao)
                 .children(erro),
         )
@@ -525,7 +552,7 @@ impl Player {
         let mut esperando = Vec::new();
         let mut falhas = Vec::new();
         for (k, (servico, nome)) in servicos.into_iter().enumerate() {
-            if let Some(cartao) = self.cartao_da_conta(&servico, tudo, k, cx) {
+            if let Some(cartao) = self.cartao_da_conta(&servico, tudo, k, false, cx) {
                 corpo = corpo.child(cartao);
                 continue;
             }
@@ -817,7 +844,11 @@ impl Player {
         let com_duracao = !estreita;
         let numero = como.numero && !(estreita && !como.sem_capa);
         let ouvidas = f.ouvidas.filter(|_| como.ouvidas && largura >= COM_OUVIDAS);
-        let coluna_do_album = (como.album && largura >= COM_ALBUM).then(|| f.album.clone().unwrap_or_default());
+        // Num episódio de podcast, o dia em que saiu vai no lugar do álbum (que seria o próprio programa).
+        let coluna_do_album = (como.album && largura >= COM_ALBUM).then(|| match &f.data {
+            Some(d) => crate::detalhes::data_longa(d),
+            None => f.album.clone().unwrap_or_default(),
+        });
         let relogio = if com_duracao { 44.0 + 12.0 } else { 0.0 };
         let acoes = super::acoes_por_cima(grupo, fundo, 4.0 + 36.0 + 12.0 + relogio + 36.0 + 8.0)
             .child(self.acao_da_linha(("faixa-a-seguir", n), "icones/play-next.svg", grupo, false).on_click(

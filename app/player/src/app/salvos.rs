@@ -442,7 +442,37 @@ impl Player {
     }
 
     /// O provedor do serviço sabe fazer isso?
+    /// Entra na conta do serviço. Quando o login é colando (o YouTube Music: o cabeçalho Cookie), o que está na área de
+    /// transferência vai direto ao provedor, sem aparecer na tela nem no registro.
+    pub(crate) fn entrar_na_conta(&mut self, servico: &str, cx: &mut Context<Self>) {
+        let colar = self
+            .local
+            .remoto
+            .provedores
+            .iter()
+            .find(|p| p.servico == servico)
+            .and_then(|p| p.conta.as_ref())
+            .is_some_and(|c| c.colar);
+        if !colar {
+            self.local.remoto.entrar(servico, None);
+            return;
+        }
+        match cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| !t.trim().is_empty()) {
+            Some(cookie) => self.local.remoto.entrar(servico, Some(cookie.trim().to_string())),
+            None => self.avisar("Copie o cabeçalho Cookie no navegador e tente de novo"),
+        }
+    }
+
     pub(crate) fn sabe(&self, servico: &str, capacidade: Capacidade) -> bool {
         self.local.remoto.provedores.iter().any(|p| p.servico == servico && p.capacidades.contains(&capacidade))
+    }
+
+    /// O serviço é um catálogo de música (dá para procurar uma faixa nele): ver [`crate::pares::catalogo_de_musica`].
+    pub(crate) fn catalogo_de_musica(&self, servico: &str) -> bool {
+        self.local
+            .remoto
+            .provedores
+            .iter()
+            .any(|p| p.servico == servico && crate::pares::catalogo_de_musica(&p.capacidades))
     }
 }
