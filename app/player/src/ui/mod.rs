@@ -157,10 +157,22 @@ pub fn letra_enchendo(
     apagada: Hsla,
     peso: gpui::FontWeight,
 ) -> gpui::StyledText {
+    letra_enchendo_em(linha, cantado, cheia, apagada, peso, FONTE)
+}
+
+/// [`letra_enchendo`] numa família de fonte dada (os estilos da letra em tela cheia).
+pub fn letra_enchendo_em(
+    linha: gpui::SharedString,
+    cantado: f32,
+    cheia: Hsla,
+    apagada: Hsla,
+    peso: gpui::FontWeight,
+    familia: &'static str,
+) -> gpui::StyledText {
     if linha.is_empty() {
         return gpui::StyledText::new(linha);
     }
-    let fonte = gpui::Font { weight: peso, ..gpui::font(FONTE) };
+    let fonte = gpui::Font { weight: peso, ..gpui::font(familia) };
     let trecho = |len: usize, color: Hsla| gpui::TextRun {
         len,
         font: fonte.clone(),

@@ -1,15 +1,19 @@
 //! A letra em tela cheia: o visual ocupa a janela inteira, escurecido, e a letra rola grande por cima, a linha de
 //! agora enchendo como num karaokê. Abre pelo módulo Letra, pela barra de comandos ou pela tecla Y; Esc fecha.
 
-use super::{icone, letra_enchendo, linha_da_letra, medidas};
+use super::{icone, letra_enchendo_em, linha_da_letra, medidas};
 use crate::app::{PASSO_DA_LETRA, Player};
+use crate::bolinha;
+use crate::letra_estilo::{Aparencia, aparencia};
 use crate::letrista::Situacao;
 use crate::ui::medidas::px;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, Hsla, SharedString, WindowControlArea, div, hsla,
-    linear_color_stop, linear_gradient, prelude::*,
+    AnyElement, BorderStyle, Bounds, BoxShadow, ClickEvent, Context, Div, Font, FontWeight, Hsla, ScrollWheelEvent,
+    SharedString, TextRun, WindowControlArea, canvas, div, fill, font, hsla, linear_color_stop, linear_gradient,
+    outline, point, prelude::*, size,
 };
 use nucleo::Comando;
+use std::time::Instant;
 
 /// Sobre o visual o texto é sempre claro: o fundo dele é escuro em qualquer tema.
 fn branco(a: f32) -> Hsla {
@@ -149,84 +153,39 @@ impl Player {
             (_, None) => None,
         };
         let destaque = letra.sincronizada && tempo.is_some();
-        let alvo = atual.map_or(-0.8, |i| i as f32);
+        // A pessoa pode rolar para ler para trás: a letra fica lá alguns segundos e volta à linha cantada.
+        let cantada = atual.map_or(-0.8, |i| i as f32);
+        let alvo = self.rolagem_letra.alvo(cantada, Instant::now()).clamp(-0.8, (n.max(1) - 1) as f32);
         let chave = ("letra-cheia", 0);
         if self.anim.mola_atual(chave).is_none_or(|v| (v - alvo).abs() > 6.0) {
             self.anim.definir_mola(chave, alvo);
         }
-        let pos = self.anim.mola_amortecida(chave, alvo, 0.5, 0.86);
+        let reduzido = self.movimento_reduzido || self.ajustes.modo_seguro;
+        let pos = if reduzido { alvo } else { self.anim.mola_amortecida(chave, alvo, 0.5, 0.86) };
         let t = tempo.map_or(0.0, |(t, _)| t);
-
-        // A letra é grande, do tamanho da janela, e todas as linhas têm quase o mesmo tamanho (a de agora acende,
-        // as outras apagam): assim a quebra de linha não muda enquanto rola.
-        let fonte_atual = (largura / 22.0).clamp(24.0, 52.0);
-        let fonte_vizinha = fonte_atual * 0.86;
-        let extras = self.letra_tem_extras();
-        let banda = |fonte: f32| fonte * 1.18 * 2.0 + if extras { fonte * 0.62 * 1.3 + 6.0 } else { 0.0 } + 20.0;
-        let (faixa_atual, faixa_vizinha) = (banda(fonte_atual), banda(fonte_vizinha));
-        let meio = altura * 0.4;
-        let mut caixa = div().relative().size_full().overflow_hidden();
-        let primeira = (pos.floor() as i64 - 4).max(0) as usize;
-        for k in primeira..(primeira + 11).min(n) {
-            let d = k as f32 - pos;
-            let longe = d.abs();
-            let alfa = if longe <= 1.0 { 1.0 - 0.6 * longe } else { (0.4 - 0.12 * (longe - 1.0)).max(0.0) };
-            if alfa <= 0.01 {
-                continue;
-            }
-            let perto = longe.min(1.0);
-            let faixa = faixa_atual + (faixa_vizinha - faixa_atual) * perto;
-            let fonte = fonte_atual + (fonte_vizinha - fonte_atual) * perto;
-            let y = if longe <= 1.0 {
-                d * (faixa_atual + faixa_vizinha) / 2.0
-            } else {
-                d.signum() * ((faixa_atual + faixa_vizinha) / 2.0 + (longe - 1.0) * faixa_vizinha)
-            };
-            let principal = div()
-                .w_full()
-                .text_size(px(fonte))
-                .line_height(px(fonte * 1.18))
-                .font_weight(FontWeight::BOLD)
-                .line_clamp(2);
-            let principal = if destaque {
-                let (conteudo, cantado) = linha_da_letra(linhas, k, atual, t);
-                principal.child(letra_enchendo(
-                    conteudo,
-                    cantado,
-                    branco(alfa),
-                    branco(alfa.min(0.34)),
-                    FontWeight::BOLD,
-                ))
-            } else {
-                let frase: SharedString =
-                    if linhas[k].texto.is_empty() { "· · ·".into() } else { linhas[k].texto.clone().into() };
-                principal.text_color(branco(alfa.min(0.8))).child(frase)
-            };
-            let extra = self.extra_da_linha(k, &linhas[k].texto).map(|e| {
-                div()
-                    .w_full()
-                    .text_size(px(fonte * 0.62))
-                    .line_height(px(fonte * 0.62 * 1.3))
-                    .line_clamp(1)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(branco(alfa * 0.62))
-                    .child(e)
-            });
-            caixa = caixa.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .w_full()
-                    .top(px(meio + y - faixa / 2.0))
-                    .h(px(faixa))
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .gap(px(6.0))
-                    .child(principal)
-                    .children(extra),
-            );
-        }
+        let base = (largura / 22.0).clamp(24.0, 52.0) * f32::from(self.ajustes.letra_tamanho) / 100.0;
+        let caixa = self.linhas_da_letra_cheia(DesenhoDaLetra {
+            linhas,
+            pos,
+            t,
+            atual,
+            destaque,
+            largura: largura.min(1100.0),
+            altura,
+            aparencia: aparencia(self.ajustes.letra_estilo),
+            base,
+            bolinha: self.ajustes.letra_bolinha,
+            reduzido,
+            com_extras: true,
+        });
+        let caixa = div().id("letra-cheia-linhas").size_full().child(caixa).on_scroll_wheel(cx.listener(
+            |this, ev: &ScrollWheelEvent, _, cx| {
+                let dy = f32::from(ev.delta.pixel_delta(gpui::px(48.0)).y);
+                // Rodinha para cima (dy positivo) volta na letra: uma linha a cada clique.
+                this.rolagem_letra.rolar(-dy / 48.0, Instant::now());
+                cx.notify();
+            },
+        ));
         let corpo = div().size_full().max_w(px(1100.0)).child(caixa).into_any_element();
 
         let de_onde = letra.fonte.as_deref().unwrap_or("LRCLIB");
@@ -303,5 +262,226 @@ impl Player {
             rodape.push(passo("letra-cheia-adiantar", "icones/plus.svg", PASSO_DA_LETRA));
         }
         (corpo, rodape)
+    }
+}
+
+/// O que a função de desenho das linhas precisa saber.
+pub(crate) struct DesenhoDaLetra<'a> {
+    pub linhas: &'a [letras::Linha],
+    /// A posição da letra (a linha no meio, fracionária enquanto desliza).
+    pub pos: f32,
+    pub t: f64,
+    pub atual: Option<usize>,
+    /// A letra anda com a música (sincronizada e com o tempo do app).
+    pub destaque: bool,
+    pub largura: f32,
+    pub altura: f32,
+    pub aparencia: Aparencia,
+    /// O tamanho de base da linha cantada, já com o ajuste de tamanho.
+    pub base: f32,
+    pub bolinha: bool,
+    pub reduzido: bool,
+    /// Mostrar a tradução ou as letras latinas embaixo de cada linha.
+    pub com_extras: bool,
+}
+
+/// O começo (em bytes) e o fim sem os espaços (em bytes) de cada palavra marcada na linha.
+fn trechos_das_palavras(texto: &str, palavras: &[letras::Palavra]) -> Vec<(f64, usize, usize)> {
+    let bytes: Vec<usize> = texto.char_indices().map(|(b, _)| b).chain(std::iter::once(texto.len())).collect();
+    let mut v = Vec::new();
+    for (i, p) in palavras.iter().enumerate() {
+        let Some(&comeco) = bytes.get(p.letra) else { continue };
+        let fim_letra = palavras.get(i + 1).map_or(bytes.len() - 1, |q| q.letra.min(bytes.len() - 1));
+        let fim = bytes.get(fim_letra).copied().unwrap_or(texto.len());
+        let fim = comeco + texto[comeco..fim.max(comeco)].trim_end().len();
+        v.push((p.t, comeco, fim.max(comeco)));
+    }
+    v
+}
+
+impl Player {
+    /// As linhas da letra em tela cheia (e da prévia das Configurações), no estilo escolhido, com a bolinha.
+    pub(crate) fn linhas_da_letra_cheia(&self, d: DesenhoDaLetra<'_>) -> Div {
+        let DesenhoDaLetra { linhas, pos, t, atual, destaque, largura, altura, aparencia: ap, base, .. } = d;
+        let n = linhas.len();
+        let peso = FontWeight(f32::from(ap.peso));
+        let fonte_de = |longe: f32| ap.tamanho(base, longe);
+        let (fonte_atual, fonte_vizinha) = (fonte_de(0.0), fonte_de(1.0));
+        let extras = d.com_extras && self.letra_tem_extras();
+        let banda = |fonte: f32| fonte * 1.18 * 2.0 + if extras { fonte * 0.62 * 1.3 + 6.0 } else { 0.0 } + 20.0;
+        let (faixa_atual, faixa_vizinha) = (banda(fonte_atual), banda(fonte_vizinha));
+        let meio = altura * 0.4;
+        let mut caixa = div().relative().w(px(largura)).h(px(altura)).overflow_hidden();
+        let primeira = (pos.floor() as i64 - 4).max(0) as usize;
+        for k in primeira..(primeira + 11).min(n) {
+            let dist = k as f32 - pos;
+            let longe = dist.abs();
+            let alfa = ap.alfa(longe);
+            if alfa <= 0.01 {
+                continue;
+            }
+            let perto = longe.min(1.0);
+            let faixa = faixa_atual + (faixa_vizinha - faixa_atual) * perto;
+            let fonte = fonte_de(longe);
+            let y = if longe <= 1.0 {
+                dist * (faixa_atual + faixa_vizinha) / 2.0
+            } else {
+                dist.signum() * ((faixa_atual + faixa_vizinha) / 2.0 + (longe - 1.0) * faixa_vizinha)
+            };
+            let principal = div()
+                .w_full()
+                .font_family(ap.familia)
+                .text_size(px(fonte))
+                .line_height(px(fonte * 1.18))
+                .font_weight(peso)
+                .line_clamp(2);
+            let principal = if destaque {
+                let (conteudo, cantado) = linha_da_letra(linhas, k, atual, t);
+                principal.child(letra_enchendo_em(
+                    conteudo,
+                    cantado,
+                    branco(alfa),
+                    branco(alfa.min(0.34)),
+                    peso,
+                    ap.familia,
+                ))
+            } else {
+                let frase: SharedString =
+                    if linhas[k].texto.is_empty() { "· · ·".into() } else { linhas[k].texto.clone().into() };
+                principal.text_color(branco(alfa.min(0.8))).child(frase)
+            };
+            let cantada = Some(k) == atual;
+            // A bolinha vai por cima da linha cantada, quando ela tem o tempo de cada palavra.
+            let com_bolinha = d.bolinha && destaque && cantada && !linhas[k].palavras.is_empty();
+            let principal = div()
+                .relative()
+                .w_full()
+                .child(principal)
+                .when(com_bolinha, |w| w.child(self.desenho_da_bolinha(linhas, k, t, fonte, ap, d.reduzido)));
+            let extra = if extras { self.extra_da_linha(k, &linhas[k].texto) } else { None }.map(|e| {
+                div()
+                    .w_full()
+                    .text_size(px(fonte * 0.62))
+                    .line_height(px(fonte * 0.62 * 1.3))
+                    .line_clamp(1)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(branco(alfa * 0.62))
+                    .child(e)
+            });
+            let mut linha = div()
+                .absolute()
+                .left_0()
+                .w_full()
+                .top(px(meio + y - faixa / 2.0))
+                .h(px(faixa))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(6.0))
+                .child(principal)
+                .children(extra);
+            // O Brilho: uma luz clara e larga atrás da linha cantada (o GPUI não desfoca texto, mas desfoca sombra).
+            if ap.brilho && cantada {
+                linha = linha.shadow(vec![BoxShadow {
+                    color: branco(0.10),
+                    offset: point(gpui::px(0.0), gpui::px(0.0)),
+                    blur_radius: gpui::px(fonte * 1.6),
+                    spread_radius: gpui::px(-fonte * 0.4),
+                }]);
+            }
+            caixa = caixa.child(linha);
+        }
+        caixa
+    }
+
+    /// O `canvas` da bolinha, do tamanho da linha cantada: mede onde cada palavra ficou (com a quebra de linha na largura
+    /// dela) e a primeira palavra da linha seguinte (no mesmo lugar, para onde ela vai deslizar), e desenha.
+    fn desenho_da_bolinha(
+        &self,
+        linhas: &[letras::Linha],
+        k: usize,
+        t: f64,
+        fonte: f32,
+        ap: Aparencia,
+        reduzido: bool,
+    ) -> impl IntoElement {
+        let texto: SharedString = linhas[k].texto.clone().into();
+        let trechos = trechos_das_palavras(&texto, &linhas[k].palavras);
+        let seguinte = linhas.get(k + 1).filter(|l| !l.texto.trim().is_empty()).map(|l| {
+            let primeira = trechos_das_palavras(&l.texto, &l.palavras).into_iter().next();
+            let fim = primeira.map_or_else(|| l.texto.find(' ').unwrap_or(l.texto.len()), |(_, _, f)| f);
+            (SharedString::from(l.texto.clone()), primeira.map_or(l.t, |(t, _, _)| t), fim)
+        });
+        let familia = ap.familia;
+        let peso = FontWeight(f32::from(ap.peso));
+        canvas(
+            move |area, window, _| {
+                let escala = medidas::escala();
+                let tamanho = fonte * escala;
+                let altura_da_linha = tamanho * 1.18;
+                let run = |len| TextRun {
+                    len,
+                    font: Font { weight: peso, ..font(familia) },
+                    color: branco(1.0),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let medir = |texto: &SharedString| {
+                    window
+                        .text_system()
+                        .shape_text(
+                            texto.clone(),
+                            gpui::px(tamanho),
+                            &[run(texto.len())],
+                            Some(area.size.width),
+                            Some(2),
+                        )
+                        .ok()
+                        .and_then(|v| v.into_iter().next())
+                };
+                // O topo das letras: o meio da linha de texto menos metade do tamanho da fonte, com uma folga.
+                let topo = |y: f32| y + (altura_da_linha - tamanho) * 0.5 + tamanho * 0.14;
+                let palavra = |linha: &gpui::WrappedLine, t: f64, comeco: usize, fim: usize| {
+                    let a = linha.position_for_index(comeco, gpui::px(altura_da_linha))?;
+                    let b = linha.position_for_index(fim, gpui::px(altura_da_linha)).filter(|b| b.y == a.y);
+                    let largura = b.map_or(tamanho * 2.0, |b| f32::from(b.x - a.x).max(tamanho * 0.4));
+                    Some(bolinha::Palavra { t, x: f32::from(a.x) + largura / 2.0, y: topo(f32::from(a.y)), largura })
+                };
+                let medida = medir(&texto)?;
+                let palavras: Vec<bolinha::Palavra> =
+                    trechos.iter().filter_map(|&(t, c, f)| palavra(&medida, t, c, f)).collect();
+                let seguinte = seguinte.as_ref().and_then(|(texto, t, fim)| palavra(&medir(texto)?, *t, 0, *fim));
+                let b = bolinha::posicao(&palavras, seguinte.as_ref(), t, reduzido)?;
+                Some((b, escala))
+            },
+            move |area, desenho, window, _| {
+                let Some((b, escala)) = desenho else { return };
+                let raio = bolinha::RAIO * escala;
+                let (w, h) = (2.0 * raio * (1.0 + b.achatado * 0.5), 2.0 * raio * (1.0 - b.achatado));
+                // Achatada, ela se apoia embaixo (no ponto onde pousou).
+                let centro =
+                    point(area.origin.x + gpui::px(b.x), area.origin.y + gpui::px(b.y + (2.0 * raio - h) / 2.0));
+                if let Some((r, alfa)) = b.anel {
+                    let r = r * escala;
+                    let caixa = Bounds::new(
+                        point(centro.x - gpui::px(r), centro.y - gpui::px(r)),
+                        size(gpui::px(2.0 * r), gpui::px(2.0 * r)),
+                    );
+                    let mut anel = outline(caixa, branco(alfa), BorderStyle::Solid).corner_radii(gpui::px(r));
+                    anel.border_widths = gpui::px(2.0 * escala).into();
+                    window.paint_quad(anel);
+                }
+                let caixa = Bounds::new(
+                    point(centro.x - gpui::px(w / 2.0), centro.y - gpui::px(h / 2.0)),
+                    size(gpui::px(w), gpui::px(h)),
+                );
+                window.paint_quad(fill(caixa, branco(0.95)).corner_radii(gpui::px(h.min(w) / 2.0)));
+            },
+        )
+        .absolute()
+        .left_0()
+        .top_0()
+        .size_full()
     }
 }

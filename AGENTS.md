@@ -65,7 +65,7 @@ Dentro de `app/`:
 ```bash
 cargo run -p player                      # abre o app (debug)
 cargo build --release -p player          # release (D:/Rust/target/release/player.exe)
-cargo test --workspace                   # 698 testes em 02/12/2026 (fora os 3 do `visual --test desenho`), todos passando
+cargo test --workspace                   # 708 testes em 02/12/2026 (fora os 3 do `visual --test desenho`), todos passando
 cargo clippy --workspace --all-targets   # tem que sair sem aviso
 cargo fmt --all
 cargo deny check licenses sources        # licenças e fontes (app/deny.toml)
@@ -869,6 +869,18 @@ ao reabrir (só o teste do banco), a tela cheia com o menu, uma música com lege
 com uma música que eles tenham. Ficou: a regra das legendas de outro serviço "com a mesma duração ±3 s" ficou com o casador do
 Match; as músicas do Modo Escuta não perguntam aos provedores; o menu de fontes não rola (muitas legendas passam da janela baixa).
 
+**Fase 4, parte 2: estilos e a bolinha (02/12/2026)**, plano em
+[`docs/superpowers/plans/2026-12-02-fase4-parte2-estilos-e-bolinha.md`](docs/superpowers/plans/2026-12-02-fase4-parte2-estilos-e-bolinha.md):
+os ajustes `letra-estilo` (`nucleo::EstiloDaLetra`: Destaque, Brilho, Foco, Simples, Cartaz, Calma), `letra-tamanho` (60 a
+180%) e `letra-bolinha`; `letra_estilo.rs` (a aparência de cada um: família, peso, escala, quanto encolhe e apaga por linha, o
+brilho), `bolinha.rs` (a posição a cada instante: esperar, pular num arco, achatar, o anel, pular de linha nas pausas de 0,25 s
+ou mais, parada com movimento reduzido), `rolagem_da_letra.rs` (a rodinha lê para trás; volta em 4 s) e, em
+`ui/letra_cheia.rs`, `linhas_da_letra_cheia` (a tela cheia e a prévia das Configurações usam a mesma) com a bolinha num
+`canvas` que mede as palavras com `shape_text`/`position_for_index` (a quebra de linha conta). Sem fonte nova (o Cartaz é a
+Instrument Sans Titulo). Conferido numa cópia muda: a prévia nas Configurações (Destaque e Cartaz, a bolinha andando) e a tela
+cheia no Cartaz com uma letra palavra por palavra (a bolinha passando de palavra em palavra). Não conferido: os outros estilos
+na tela cheia, 60% e 180%, a rodinha e o pulo entre linhas na tela.
+
 **F4, Letras 2.0 (22/11/2026)**, em [`docs/f4-letras.md`](docs/f4-letras.md): fontes em cadeia (Better Lyrics, Unison,
 LRCLIB; ordem e liga/desliga em Configurações › Letras; "Preferir palavra por palavra"), TTML convertido em LRC com
 palavras, o rodapé diz a fonte, o acerto de sincronia guardado por música, tradução pela Unison (5 idiomas, guardada
@@ -1020,7 +1032,7 @@ acima) e a remodelagem.
 | 1 | Arrumar a casa: CI no GitHub, os consertos pequenos e uma sessão de conferência com o Rafael | Feita em 26/11/2026 (o CI passa; a conferência do Claude achou 2 defeitos, já consertados, [roteiro](docs/conferencia-fase1.md)); falta o que só o Rafael confere |
 | 2 | Modo Escuta preciso + reconhecer (a F7 do v2): SongRec, alinhar ao som ao vivo, etiquetar as locais, compassos que não são 4/4 | Feita: partes 1 a 3 (o modo preciso, achar no computador, reconhecer pelo som) em 27/11/2026, a 4 (dar nome às músicas sem nome) e a 5 (compassos de 3 tempos) em 28/11 |
 | 3 | Mais provedores (a F11 do v2): cache de pedaços, rádio, SoundCloud, rádios ao vivo, podcasts, conta do YouTube Music, a biografia em português (sem perdas e Deezer saíram em 29/11) | Partes 1 a 5 (o cache de pedaços, o rádio, o SoundCloud, as rádios ao vivo e os podcasts por RSS) feitas em 28/11/2026 e a 6 (a conta do YouTube Music, colando os cookies) em 29/11; os podcasts do YouTube Music ficaram |
-| 4 | Letras 3: fontes novas, estilos e bolinha, cartão, editor de sincronia (com o envio ao LRCLIB) | Parte 1 (fontes novas, escolher a fonte, significados do Genius) em 02/12/2026 |
+| 4 | Letras 3: fontes novas, estilos e bolinha, cartão, editor de sincronia (com o envio ao LRCLIB) | Partes 1 (fontes novas, escolher a fonte, significados do Genius) e 2 (estilos, tamanho e a bolinha na tela cheia) em 02/12/2026 |
 | 5 | Som e fila (a F8 do v2): arrastar para reordenar, crossfade no compasso, modo DJ, lixeira, A-B, timer, ReplayGain de álbum, R128, AutoEq | |
 | 6 | Visual: MilkDrop, Canvas e capas animadas, a letra no visual, medidor de flashes | |
 | 7 | Juntos e controle (a F9 do v2): salas, celular, MCP, OBS, Chromecast | |

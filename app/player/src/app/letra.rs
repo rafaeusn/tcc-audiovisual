@@ -191,6 +191,9 @@ impl Player {
             if nova.chave != self.letra.chave && self.chave_letra.as_deref() == Some(nova.chave.as_str()) {
                 self.atraso_letra = nova.atraso_s;
             }
+            if nova.chave != self.letra.chave {
+                self.rolagem_letra.soltar();
+            }
             if nova != self.letra {
                 self.letra = nova;
                 // A letra nova entra do começo, sem rolar a partir da linha da música anterior.

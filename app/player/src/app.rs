@@ -316,7 +316,7 @@ pub struct Player {
     pub(crate) hora: (u8, u8),
     t_hora: f32,
     /// "Efeitos de animação" desligado no Windows: a interface vai direto ao estado final (como a Ilha).
-    movimento_reduzido: bool,
+    pub(crate) movimento_reduzido: bool,
 
     diario: Diario,
     versao_diario: u64,
@@ -385,6 +385,8 @@ pub struct Player {
     pub(crate) significados: letrista::Significados,
     pub(crate) ver_significados: bool,
     pub(crate) significados_pedidos: Option<String>,
+    /// O quanto a pessoa rolou a letra em tela cheia para ler para trás (volta sozinha).
+    pub(crate) rolagem_letra: crate::rolagem_da_letra::Rolagem,
     /// Quando o ponteiro se mexeu pela última vez (os controles da janela mini somem com ele parado).
     pub(crate) ponteiro_em: Instant,
     /// Barra de tarefas, bandeja e janela mini (vazio se o sistema não aceitou a ligação).
@@ -619,6 +621,7 @@ impl Player {
             significados: letrista::Significados::default(),
             ver_significados: false,
             significados_pedidos: None,
+            rolagem_letra: Default::default(),
             traducao_pedida: None,
             estilo_visto: (ajustes.tema, ajustes.skin == Skin::Imersiva),
             troca_de_estilo_ate: agora,

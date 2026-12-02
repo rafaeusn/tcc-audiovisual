@@ -82,3 +82,24 @@ plano em [`superpowers/plans/2026-11-30-fase4-parte1-fontes.md`](superpowers/pla
 - Conferido ao vivo, sem mostrar letra: NetEase e QQ com uma música chinesa (por linha); o YouTube Music (texto, 44
   linhas) e as legendas em inglês (38 linhas) pelo protocolo; o Spotify com a conta do teste da F6 (LRC por linha, 35
   linhas); a busca e as anotações do Genius pelo `curl`.
+
+## Fase 4 do plano v3, parte 2: estilos e a bolinha (02/12/2026)
+
+Plano em [`superpowers/plans/2026-12-02-fase4-parte2-estilos-e-bolinha.md`](superpowers/plans/2026-12-02-fase4-parte2-estilos-e-bolinha.md).
+
+| Parte | Onde |
+| --- | --- |
+| Os ajustes: `letra-estilo` (`EstiloDaLetra`: destaque, brilho, foco, simples, cartaz, calma), `letra-tamanho` (60 a 180, de 10 em 10), `letra-bolinha` | `nucleo::ajustes` |
+| A aparência de cada estilo: família, peso, escala, quanto encolhe e apaga por linha, o brilho | `player/src/letra_estilo.rs` (`aparencia`, `Aparencia::alfa`, `tamanho`) |
+| A bolinha: esperar, pular num arco, achatar, o anel, pular para a linha seguinte nas pausas (0,25 s no mínimo), parada com movimento reduzido | `player/src/bolinha.rs` (`posicao`) |
+| Rolar para ler para trás e voltar depois de 4 s | `player/src/rolagem_da_letra.rs` |
+| O desenho: as linhas no estilo, a luz do Brilho (sombra desfocada atrás da linha), e a bolinha num `canvas` que mede as palavras com `shape_text` e `position_for_index` (com a quebra de linha) | `ui/letra_cheia.rs` (`linhas_da_letra_cheia`, `desenho_da_bolinha`) |
+| As Configurações: as fichas dos estilos, o tamanho, a bolinha e a prévia (três linhas inventadas num laço de 6 s) | `ui/configuracoes.rs` (`previa_da_letra`, `linhas_de_exemplo`) |
+
+- Sem fonte nova: o Cartaz usa a Instrument Sans Titulo, que o app já tinha; o GPUI 0.2 não desfoca texto, então a distância
+  vira opacidade e tamanho.
+- Conferido numa cópia muda: a prévia com a bolinha andando (Destaque e Cartaz) e a tela cheia com uma letra palavra por
+  palavra da Better Lyrics no Cartaz, a bolinha passando de uma palavra à outra em fotos seguidas.
+- Não conferido: os outros quatro estilos na tela cheia, 60% e 180%, a rodinha, o pulo entre linhas visto na tela e a Ilha
+  (que continua com a letra dela, sem estilo nem bolinha). Os movimentos mais elaborados entre linhas (bumerangue, laço,
+  mergulho, ricochete) ficaram para depois.

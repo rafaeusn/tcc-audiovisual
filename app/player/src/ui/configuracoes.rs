@@ -343,6 +343,65 @@ impl Player {
                     }),
                 ));
         }
+        // Os estilos em fichas (seis não cabem num seletor estreito).
+        let estilos = div().flex().flex_wrap().gap(px(8.0)).children(
+            nucleo::EstiloDaLetra::TODOS.into_iter().enumerate().map(|(i, e)| {
+                let ativo = aj.letra_estilo == e;
+                medidas::apoio()
+                    .id(("estilo-letra", i))
+                    .map(|d| self.focavel(d, medidas::PILULA))
+                    .h(px(medidas::FICHA))
+                    .px(px(14.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(medidas::PILULA))
+                    .border_1()
+                    .border_color(c.linha_2)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .when(ativo, |d| d.bg(c.inv).text_color(c.inv_texto))
+                    .when(!ativo, |d| d.text_color(c.texto_2).hover(|s| s.bg(c.hover)))
+                    .child(e.nome())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.ajustes.letra_estilo = e;
+                        this.salvar();
+                        cx.notify();
+                    }))
+            }),
+        );
+        // O tamanho: − 100% +, de 10 em 10.
+        let passo = |id: &'static str, icone_: &'static str, delta: i16, pode: bool| {
+            div()
+                .id(id)
+                .size(px(36.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(medidas::PILULA))
+                .when(pode, |d| d.cursor_pointer().hover(|s| s.bg(c.hover)))
+                .child(icone(icone_, medidas::ICONE_LINHA, if pode { c.texto } else { c.texto_3 }))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let novo = (i32::from(this.ajustes.letra_tamanho) + i32::from(delta)).clamp(60, 180);
+                    this.ajustes.letra_tamanho = novo as u16;
+                    this.salvar();
+                    cx.notify();
+                }))
+        };
+        let tamanho = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(passo("letra-menor", "icones/minus.svg", -10, aj.letra_tamanho > 60))
+            .child(
+                medidas::apoio()
+                    .w(px(48.0))
+                    .flex()
+                    .justify_center()
+                    .text_color(c.texto)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("{}%", aj.letra_tamanho)),
+            )
+            .child(passo("letra-maior", "icones/plus.svg", 10, aj.letra_tamanho < 180));
         bloco
             .child(
                 linha_ajuste(
@@ -406,6 +465,75 @@ impl Player {
                         })),
                 ),
             )
+            .child(linha_ajuste(
+                &c,
+                "icones/expand.svg",
+                "Estilo da letra em tela cheia",
+                "Como a letra aparece sobre o visual (Y). A prévia abaixo mostra o escolhido.".into(),
+            ))
+            .child(div().pl(px(recuo)).child(estilos))
+            .child(
+                linha_ajuste(&c, "icones/lyrics.svg", "Tamanho da letra", "Na tela cheia, de 60% a 180%.".into())
+                    .child(tamanho),
+            )
+            .child(
+                linha_ajuste(
+                    &c,
+                    "icones/lyrics.svg",
+                    "Bolinha",
+                    frase(
+                        "Pula de palavra em palavra nas letras com o tempo de cada palavra, e de uma linha à próxima nas pausas.",
+                        "Sem a bolinha: só a palavra cantada se enche.",
+                        aj.letra_bolinha,
+                    ),
+                )
+                .child(
+                    interruptor(&c, "cfg-letra-bolinha", aj.letra_bolinha, pos("letra-bolinha", 0, aj.letra_bolinha))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.ajustes.letra_bolinha = !this.ajustes.letra_bolinha;
+                            this.salvar();
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(div().pl(px(recuo)).child(self.previa_da_letra(largura_seletor)))
+    }
+
+    /// A prévia do estilo da letra em tela cheia: três linhas inventadas, cantadas palavra por palavra num laço.
+    fn previa_da_letra(&self, largura: f32) -> Div {
+        let linhas = linhas_de_exemplo();
+        let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let t = (agora.as_millis() % LACO_DA_PREVIA_MS) as f64 / 1000.0;
+        let atual = letras::linha_em(&linhas, t);
+        let alvo = atual.map_or(0.0, |i| i as f32);
+        let chave = ("previa-letra", 0);
+        if self.anim.mola_atual(chave).is_none_or(|v| (v - alvo).abs() > 1.5) {
+            self.anim.definir_mola(chave, alvo);
+        }
+        let reduzido = self.movimento_reduzido || self.ajustes.modo_seguro;
+        let pos = if reduzido { alvo } else { self.anim.mola_amortecida(chave, alvo, 0.5, 0.86) };
+        let altura = 140.0;
+        div()
+            .w(px(largura))
+            .h(px(altura))
+            .px(px(16.0))
+            .rounded(px(medidas::RAIO_CARTAO))
+            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.85))
+            .overflow_hidden()
+            .child(self.linhas_da_letra_cheia(crate::ui::letra_cheia::DesenhoDaLetra {
+                linhas: &linhas,
+                pos,
+                t,
+                atual,
+                destaque: true,
+                largura: largura - 32.0,
+                altura,
+                aparencia: crate::letra_estilo::aparencia(self.ajustes.letra_estilo),
+                base: 16.0 * f32::from(self.ajustes.letra_tamanho) / 100.0,
+                bolinha: self.ajustes.letra_bolinha,
+                reduzido,
+                com_extras: false,
+            }))
     }
 
     fn bloco_ilha(&self, largura: f32, cx: &mut Context<Self>) -> Div {
@@ -588,4 +716,25 @@ impl Player {
                 "Aberta, a Ilha tem páginas: Tocando, Letra, Visual (o visual de verdade, reagindo ao som), Ritmo e Ajustes. Troque pelas abas, arrastando o conteúdo para o lado ou com a roda do mouse.",
             ))
     }
+}
+
+/// O tamanho do laço da prévia da letra.
+const LACO_DA_PREVIA_MS: u128 = 6000;
+
+/// Três linhas inventadas, com o tempo de cada palavra, para a prévia dos estilos (nunca uma letra de verdade).
+fn linhas_de_exemplo() -> Vec<letras::Linha> {
+    let linha = |t: f64, texto: &str, passo: f64| {
+        let mut palavras = Vec::new();
+        let mut letra = 0;
+        for (i, p) in texto.split(' ').enumerate() {
+            palavras.push(letras::Palavra { t: t + passo * i as f64, letra });
+            letra += p.chars().count() + 1;
+        }
+        letras::Linha { t, texto: texto.to_string(), palavras }
+    };
+    vec![
+        linha(0.0, "primeira linha de exemplo", 0.45),
+        linha(2.2, "a segunda linha anda", 0.4),
+        linha(4.2, "e a terceira espera", 0.35),
+    ]
 }

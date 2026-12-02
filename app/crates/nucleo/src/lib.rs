@@ -8,7 +8,7 @@ pub mod registro;
 pub mod texto;
 
 pub use ajustes::{
-    Ajustes, BANDAS_EQ, BordaIlha, Layout, Modelo, Modulo, PRESETS_EQ, Repetir, Skin, TamanhoIlha, Tema,
+    Ajustes, BANDAS_EQ, BordaIlha, EstiloDaLetra, Layout, Modelo, Modulo, PRESETS_EQ, Repetir, Skin, TamanhoIlha, Tema,
 };
 pub use comando::{Comando, Pagina};
 pub use erro::{CausaDoProvedor, Erro, Resultado};

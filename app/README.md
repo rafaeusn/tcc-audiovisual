@@ -80,6 +80,14 @@ mais recente das outras e nunca espera por elas.
 - **Letra em tela cheia** (`Y`, o botão de expandir no módulo Letra ou a barra de comandos): o visual ocupa a
   janela inteira, escurecido, e a letra rola grande por cima, a linha de agora enchendo palavra por palavra, com
   a tradução embaixo, a fonte e o acerto de sincronia no rodapé. O topo arrasta a janela; Esc fecha.
+  **Estilos** (Configurações › Letras › Estilo da letra em tela cheia): Destaque (o padrão, muito grande), Brilho (uma luz
+  clara atrás da linha cantada), Foco (as linhas apagam e diminuem com a distância), Simples (como o resto do app; as outras
+  só apagam), Cartaz (a fonte condensada e pesada dos títulos) e Calma (pequena e quieta). **Tamanho da letra** de 60% a 180%.
+  **Bolinha**: nas letras com o tempo de cada palavra, ela espera na palavra cantada, pula num arco e pousa quando a próxima
+  começa, achatando e soltando um anel; nas pausas, pula para a primeira palavra da linha seguinte (se der tempo). Com os
+  "Efeitos de animação" do Windows desligados ou o modo seguro, ela fica parada na palavra e a letra não desliza. Uma prévia
+  nas Configurações mostra o estilo escolhido, com três linhas inventadas. A **rodinha** rola a letra para ler para trás; ela
+  volta à linha cantada 4 s depois.
 - **Configurações › Serviços**: a conta e por onde as músicas de cada serviço tocam, e o Soloist do Spotify (chave, ligar, parear,
   desligar, a versão em uso). Se o Soloist que o Spotify publica só fecha sozinho, o Player volta ao anterior ou oferece o do
   Spotifast, se ele estiver neste computador ("Usar esse Soloist": é copiado, e só com a assinatura do Spotify).

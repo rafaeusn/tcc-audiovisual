@@ -140,6 +140,40 @@ pub enum Layout {
     Estante,
 }
 
+/// Como a letra em tela cheia é desenhada.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EstiloDaLetra {
+    /// Muito grande; só a linha cantada fica forte.
+    #[default]
+    Destaque,
+    /// Com um brilho atrás da linha cantada.
+    Brilho,
+    /// As linhas apagam e diminuem com a distância.
+    Foco,
+    /// Como o resto do app; as outras linhas só apagam.
+    Simples,
+    /// Pesada e estreita, como um cartaz.
+    Cartaz,
+    /// Pequena e quieta.
+    Calma,
+}
+
+impl EstiloDaLetra {
+    pub const TODOS: [Self; 6] = [Self::Destaque, Self::Brilho, Self::Foco, Self::Simples, Self::Cartaz, Self::Calma];
+
+    pub fn nome(self) -> &'static str {
+        match self {
+            Self::Destaque => "Destaque",
+            Self::Brilho => "Brilho",
+            Self::Foco => "Foco",
+            Self::Simples => "Simples",
+            Self::Cartaz => "Cartaz",
+            Self::Calma => "Calma",
+        }
+    }
+}
+
 impl Layout {
     pub fn nome(self) -> &'static str {
         match self {
@@ -344,6 +378,12 @@ pub struct Ajustes {
     pub letra_idioma: String,
     /// Mostrar, embaixo de cada linha, a letra em letras latinas (coreano, japonês, chinês, russo, grego...).
     pub letra_romanizar: bool,
+    /// O estilo da letra em tela cheia.
+    pub letra_estilo: EstiloDaLetra,
+    /// O tamanho da letra em tela cheia, em % (60 a 180, de 10 em 10).
+    pub letra_tamanho: u16,
+    /// A bolinha que pula de palavra em palavra na letra em tela cheia.
+    pub letra_bolinha: bool,
     /// O filtro de serviço da última vez (`tudo`, `computador` ou `servico:<nome>`).
     pub espaco: String,
     /// Por qual serviço tocar a música que está em mais de um (vazio = o primeiro que toca por ele mesmo).
@@ -420,6 +460,9 @@ impl Default for Ajustes {
             letra_traduzir: false,
             letra_idioma: "pt".into(),
             letra_romanizar: false,
+            letra_estilo: EstiloDaLetra::Destaque,
+            letra_tamanho: 100,
+            letra_bolinha: true,
             espaco: "tudo".into(),
             servico_preferido: String::new(),
             buscas_recentes: Vec::new(),
@@ -472,6 +515,7 @@ impl Ajustes {
         if self.letra_fontes_desligadas.len() >= FONTES_DE_LETRA.len() {
             self.letra_fontes_desligadas.retain(|f| f != "lrclib");
         }
+        self.letra_tamanho = ((self.letra_tamanho.saturating_add(5) / 10) * 10).clamp(60, 180);
         let idioma = self.letra_idioma.trim().to_ascii_lowercase();
         self.letra_idioma =
             if (2..=8).contains(&idioma.len()) && idioma.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
@@ -575,6 +619,18 @@ impl Ajustes {
 #[allow(clippy::expect_used)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn tamanho_da_letra_fica_entre_60_e_180() {
+        let com = |t: u16| Ajustes { letra_tamanho: t, ..Default::default() }.validar().letra_tamanho;
+        assert_eq!((com(55), com(200), com(104), com(106), com(100)), (60, 180, 100, 110, 100));
+        let lido: Ajustes = toml::from_str("").expect("toml");
+        assert_eq!((lido.letra_estilo, lido.letra_tamanho, lido.letra_bolinha), (EstiloDaLetra::Destaque, 100, true));
+        let cartaz: Ajustes = toml::from_str("letra-estilo = \"cartaz\"").expect("toml");
+        assert_eq!(cartaz.letra_estilo, EstiloDaLetra::Cartaz);
+        assert_eq!(EstiloDaLetra::TODOS.len(), 6);
+        assert_eq!(EstiloDaLetra::Calma.nome(), "Calma");
+    }
 
     #[test]
     fn ordem_antiga_ganha_as_fontes_novas_no_fim() {
