@@ -30,7 +30,7 @@ ao tentar de novo; para uma DLL de build, `cargo clean -p <pacote>` e compilar d
 | `analise` | `crates/analise` | FFT, descritores, ritmo (BPM, batida) e o diretor automático (port de `preview/*.js`) |
 | `sessao` | `crates/sessao` | "Tocando agora" e controles de mídia do Windows (SMTC), com a capa |
 | `historico` | `crates/historico` | O que foi ouvido, num SQLite local: execuções, estatísticas, as letras já buscadas (com a fonte), o acerto de sincronia de cada música e as traduções |
-| `letras` | `crates/letras` | LRC (também com o tempo de cada palavra), TTML, as fontes em cadeia (Better Lyrics, Unison, LRCLIB), a tradução pela Unison e as letras latinas ([F4](../docs/f4-letras.md)) |
+| `letras` | `crates/letras` | LRC (também com o tempo de cada palavra), TTML, as fontes em cadeia (Better Lyrics, Unison, AMLL, LRCLIB, NetEase, QQ, KuGou, Genius, com os significados; as do Spotify e do YouTube Music vêm pelos provedores), a tradução pela Unison e as letras latinas ([F4](../docs/f4-letras.md)) |
 | `modulos` | `crates/modulos` | O formato dos módulos da Loja: manifesto, ações pedidas, aceite, lista de bloqueio, instalados |
 | `tocador` | `crates/tocador` | Toca arquivos e endereços na internet (baixados aos pedaços, com pulo para qualquer ponto, uma vez só por faixa: o tocador e a pré-análise leem do mesmo download, e a faixa fica uns minutos na memória): decodifica (MP3, FLAC, WAV, OGG, M4A), mistura (sem intervalo, crossfade, ganho, equalizador, limitador) e entrega à saída de som por uma fila sem trava |
 | `provedores` | `crates/provedores` | Os provedores de música (YouTube Music, Spotify... como programas à parte): formato comum das faixas, protocolo, casador entre serviços e o registro dos instalados. Ainda sem tela no app ([F1](../docs/f1-provedores.md)) |
@@ -57,11 +57,17 @@ mais recente das outras e nunca espera por elas.
   a música numa mola (passa de leve e assenta). A linha de agora enche como num karaokê, letra por letra, com uma
   borda macia; quando o arquivo traz o tempo de cada palavra (o "LRC com palavras"), enche palavra por palavra no
   tempo dela. As outras linhas apagam e diminuem com a distância, e uma pausa vira "· · ·" enchendo até a próxima
-  linha. A letra vem de três fontes, perguntadas em ordem: Better Lyrics
-  (muita letra palavra por palavra), Unison (a base aberta da Better Lyrics, que acha as faixas do YouTube Music
-  pelo vídeo) e [LRCLIB](https://lrclib.net). A primeira com a letra sincronizada vence; com "Preferir palavra
-  por palavra", a cadeia continua até achar uma assim. O rodapé diz de onde veio a letra. Ela fica guardada no
-  banco local; uma letra guardada antes da F4 (só do LRCLIB) é trocada uma vez se outra fonte tiver uma melhor.
+  linha. A letra vem de onze fontes, perguntadas em ordem: Better Lyrics (muita letra palavra por palavra), Unison
+  (a base aberta da Better Lyrics, que acha as faixas do YouTube Music pelo vídeo), a letra do próprio Spotify (nas
+  faixas de lá, com a conta), a AMLL TTML DB (letras feitas à mão, sílaba por sílaba), [LRCLIB](https://lrclib.net),
+  NetEase, QQ Música e KuGou (as melhores para música asiática), a letra em texto do YouTube Music, as legendas
+  escritas por gente dos vídeos (versões ao vivo) e o Genius (só o texto). Cada uma espera no máximo 3 s, e uma que
+  pede um tempo (429) fica de lado esse tempo. A primeira com a letra sincronizada vence; com "Preferir palavra por
+  palavra", a cadeia continua até achar uma assim; de duas só de texto, a mais longa. O rodapé diz de onde veio a
+  letra e, clicado, abre **Escolher outra fonte**: o que cada fonte respondeu ("mostrando", "por linha, 40 linhas",
+  "não achou", "fora do ar", "ainda não perguntada"), cada idioma das legendas e "Automático". A escolha fica
+  guardada para a música. A letra fica guardada no banco local; uma guardada antes da F4 (só do LRCLIB) é trocada
+  uma vez se outra fonte tiver uma melhor.
   A busca usa o título, o artista, o álbum, a duração e (na faixa do YouTube Music) o id do vídeo, e só acontece
   enquanto o módulo está no painel, na Ilha ou na letra em tela cheia. Precisa que o app de origem informe a
   posição da música; os botões − e + acertam a sincronia em passos de meio segundo, e o acerto fica guardado
@@ -139,7 +145,8 @@ mais recente das outras e nunca espera por elas.
   busca com texto nela o deixa selecionado: a próxima letra troca tudo. Em janela muito estreita o campo fica na própria página.
 - **Página da faixa**: o título de uma faixa (nas listas e no melhor resultado) abre a página dela: capa, artistas e
   álbum como links, Tocar (Pausar, se é ela que toca), A seguir, Na fila e curtir. Abas **Letra** (a letra da
-  faixa que toca, com a tela cheia; com a letra à vista no painel, ela fica lá), **Mapa** (a pré-análise:
+  faixa que toca, com a tela cheia e os **Significados** do Genius: o que a comunidade diz de cada trecho, na ordem
+  da letra; com a letra à vista no painel, ela fica lá), **Mapa** (a pré-análise:
   energia por trecho calma, agitada ou intensa, drops, a posição de agora, BPM, tom, compasso e duração) e **Parecidas** (só
   com provedor que tenha rádio: o rádio da faixa, com "Tocar rádio" em cima).
 - **Rádio**: "Tocar rádio" no menu ⋯ de uma faixa, na aba Parecidas e "Rádio" na página do artista tocam a faixa (ela

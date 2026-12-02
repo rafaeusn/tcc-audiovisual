@@ -316,7 +316,17 @@ enum Tarefa {
     Sair,
     /// Só para reabrir um provedor que fechou.
     Acordar,
+    /// A letra (ou as legendas) da faixa `id`, devolvida a quem perguntou (a thread das letras).
+    Letra {
+        id: String,
+        legendas: bool,
+        idioma: Option<String>,
+        devolver: std::sync::mpsc::SyncSender<nucleo::Resultado<Option<letras::Achada>>>,
+    },
 }
+
+/// Quanto a thread das letras espera um provedor responder a letra: a cadeia não para por causa dele.
+const PRAZO_DA_LETRA: Duration = Duration::from_secs(3);
 
 /// A thread de um provedor: soltar `tarefas` a encerra (e o programa fecha); `fim` espera isso acontecer.
 struct Trabalhador {
@@ -790,6 +800,36 @@ impl Remoto {
 
     /// O par de uma faixa que toca pelo Match (`None` se o próprio serviço a toca, ou se o par ainda não foi achado): o
     /// que toca agora ou, antes disso, o guardado.
+    /// A pergunta da `fonte` de letra ao provedor de `servico`, para a faixa `id` (as legendas no `idioma`, se dado).
+    /// `None` quando o provedor não está instalado ou não sabe dar letra.
+    pub fn pergunta_de_letra(
+        &self,
+        fonte: letras::Fonte,
+        servico: &str,
+        id: &str,
+        idioma: Option<String>,
+    ) -> Option<crate::letrista::Pergunta> {
+        let sabe = self.provedores.iter().any(|p| p.servico == servico && p.capacidades.contains(&Capacidade::Letra));
+        let tarefas = self.trabalhadores.get(servico).filter(|_| sabe)?.tarefas.clone();
+        let (id, legendas) = (id.to_string(), fonte == letras::Fonte::Legendas);
+        Some(Box::new(move || {
+            let (devolver, resposta) = std::sync::mpsc::sync_channel(1);
+            tarefas
+                .send(Tarefa::Letra { id, legendas, idioma, devolver })
+                .map_err(|_| nucleo::Erro::Provedor("o provedor fechou".into()))?;
+            // Um pouco além do prazo do pedido: o trabalhador pode estar terminando outra tarefa.
+            match resposta.recv_timeout(PRAZO_DA_LETRA + Duration::from_millis(500)) {
+                Ok(r) => r.map(|a| {
+                    a.map(|mut a| {
+                        a.fonte = Some(fonte);
+                        a
+                    })
+                }),
+                Err(_) => Err(nucleo::Erro::Rede(format!("{} não respondeu a tempo", fonte.nome()))),
+            }
+        }))
+    }
+
     pub fn par(&self, m: &Musica) -> Option<Par> {
         m.remota.as_ref()?;
         let QuemToca::Outro(servico) = self.quem_toca_esta(m) else { return None };
@@ -1296,6 +1336,24 @@ fn trabalhar(
                     acompanhar_ate = None;
                 }
                 publicar_conta(conta);
+            }
+            Tarefa::Letra { id, legendas, idioma, devolver } => {
+                let resultado = match vivo {
+                    Some(p) if p.apresentacao().sabe(Capacidade::Letra) => {
+                        p.letra(&id, legendas, idioma.as_deref(), PRAZO_DA_LETRA).map(|achada| {
+                            achada.map(|(formato, conteudo, idioma, legendas)| {
+                                let mut a = letras::achada_do_formato(&conteudo, formato.nome());
+                                a.idioma = idioma;
+                                a.legendas = legendas.into_iter().map(|l| (l.idioma, l.nome)).collect();
+                                a
+                            })
+                        })
+                    }
+                    Some(_) => Ok(None),
+                    None => Err(nucleo::Erro::Provedor("não está aberto".into())),
+                };
+                // Quem perguntou pode ter desistido (passou o prazo): tudo bem.
+                let _ = devolver.send(resultado);
             }
             Tarefa::Sair => {
                 if let Some(p) = vivo.filter(|p| p.apresentacao().sabe(Capacidade::Conta)) {

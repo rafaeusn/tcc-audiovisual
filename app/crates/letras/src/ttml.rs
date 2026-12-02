@@ -103,7 +103,7 @@ fn atributo(e: &quick_xml::events::BytesStart<'_>, nome: &[u8]) -> Option<String
 }
 
 /// O texto de uma referência (`&amp;`, `&#39;`...).
-fn referencia(nome: &str) -> String {
+pub(crate) fn referencia(nome: &str) -> String {
     match nome {
         "amp" => "&".into(),
         "lt" => "<".into(),

@@ -91,6 +91,33 @@ pub fn chave(titulo: &str, artista: &str, duracao_s: Option<f64>) -> String {
     format!("{}|{}|{}", normalizar(artista), normalizar(titulo), duracao)
 }
 
+/// O texto com as entidades HTML resolvidas (`&amp;`, `&#58;`, `&#x27;`). Uma que não se reconhece fica como está.
+pub(crate) fn sem_entidades(texto: &str) -> String {
+    let mut saida = String::with_capacity(texto.len());
+    let mut resto = texto;
+    while let Some(i) = resto.find('&') {
+        saida.push_str(&resto[..i]);
+        let depois = &resto[i + 1..];
+        let valor = depois
+            .find(';')
+            .filter(|&f| f > 0 && f <= 10)
+            .map(|f| (f, crate::ttml::referencia(&depois[..f])))
+            .filter(|(_, v)| !v.is_empty());
+        match valor {
+            Some((f, v)) => {
+                saida.push_str(&v);
+                resto = &depois[f + 1..];
+            }
+            None => {
+                saida.push('&');
+                resto = depois;
+            }
+        }
+    }
+    saida.push_str(resto);
+    saida
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;

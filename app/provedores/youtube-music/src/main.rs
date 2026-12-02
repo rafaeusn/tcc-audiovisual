@@ -32,6 +32,8 @@ struct YoutubeMusic {
     rt: tokio::runtime::Runtime,
     rp: RustyPipe,
     direto: visionos::Direto,
+    /// Para ler as legendas (o endereço que o `player` do YouTube dá).
+    http: reqwest::Client,
     /// Há uma conta (um cookie guardado que ainda não foi recusado).
     dentro: bool,
     /// Por que a conta saiu ou não entrou (para a tela).
@@ -103,7 +105,9 @@ impl YoutubeMusic {
             None => construtor.no_storage(),
         };
         let rp = construtor.build().map_err(|e| e.to_string())?;
-        Ok(Self { rt, rp, direto: visionos::Direto::novo()?, dentro, erro_da_conta: None })
+        let http =
+            reqwest::Client::builder().timeout(std::time::Duration::from_secs(3)).build().map_err(|e| e.to_string())?;
+        Ok(Self { rt, rp, direto: visionos::Direto::novo()?, http, dentro, erro_da_conta: None })
     }
 
     fn esperar<T>(&self, f: impl Future<Output = T>) -> T {
@@ -364,6 +368,51 @@ impl YoutubeMusic {
     }
 
     /// O rádio de uma faixa ou de um artista (o artista diz qual é o rádio dele), sem a semente.
+    /// A letra (o texto do YouTube Music) ou, com `legendas`, as legendas escritas por gente do vídeo, no `idioma`
+    /// pedido ou nas primeiras. "Não tem" é `ok`.
+    fn letra(&self, id: &str, legendas: bool, idioma: Option<&str>) -> CorpoDaResposta {
+        if !legendas {
+            let detalhes = match self.esperar(self.rp.query().music_details(id)) {
+                Ok(d) => d,
+                Err(e) => return erro_do_youtube(&e),
+            };
+            let Some(lyrics_id) = detalhes.lyrics_id else { return CorpoDaResposta::Ok };
+            return match self.esperar(self.rp.query().music_lyrics(&lyrics_id)) {
+                Ok(l) if !l.body.trim().is_empty() => CorpoDaResposta::Letra {
+                    formato: provedores::FormatoDaLetra::Texto,
+                    conteudo: l.body,
+                    idioma: None,
+                    legendas: Vec::new(),
+                },
+                Ok(_) => CorpoDaResposta::Ok,
+                Err(e) => erro_do_youtube(&e),
+            };
+        }
+        let player = match self.esperar(self.rp.query().player(id)) {
+            Ok(p) => p,
+            Err(e) => return erro_do_youtube(&e),
+        };
+        // As automáticas (do reconhecimento de fala) ficam de fora: erram demais para servir de letra.
+        let escritas: Vec<_> = player.subtitles.iter().filter(|s| !s.auto_generated).collect();
+        let escolhida =
+            idioma.and_then(|i| escritas.iter().find(|s| s.lang == i)).or_else(|| escritas.first()).copied();
+        let Some(legenda) = escolhida else { return CorpoDaResposta::Ok };
+        let endereco = format!("{}&fmt=json3", legenda.url);
+        let lido = self.esperar(async { self.http.get(&endereco).send().await?.json::<serde_json::Value>().await });
+        match lido.ok().as_ref().and_then(conversao::lrc_das_legendas) {
+            Some(lrc) => CorpoDaResposta::Letra {
+                formato: provedores::FormatoDaLetra::Lrc,
+                conteudo: lrc,
+                idioma: Some(legenda.lang.clone()),
+                legendas: escritas
+                    .iter()
+                    .map(|s| provedores::Legenda { idioma: s.lang.clone(), nome: s.lang_name.clone() })
+                    .collect(),
+            },
+            None => CorpoDaResposta::Ok,
+        }
+    }
+
     fn radio(&self, semente: Option<&str>, artista: Option<&str>) -> CorpoDaResposta {
         let q = self.rp.query();
         let resultado = match (semente, artista) {
@@ -423,6 +472,7 @@ impl Servico for YoutubeMusic {
                 Capacidade::Artista,
                 Capacidade::Playlists,
                 Capacidade::Radio,
+                Capacidade::Letra,
                 Capacidade::Audio,
                 Capacidade::Conta,
                 Capacidade::Biblioteca,
@@ -444,6 +494,7 @@ impl Servico for YoutubeMusic {
             CorpoDoPedido::Artista { artista } => self.artista(&artista),
             CorpoDoPedido::Resolver { faixa } => self.resolver(&faixa),
             CorpoDoPedido::Radio { faixa, artista } => self.radio(faixa.as_deref(), artista.as_deref()),
+            CorpoDoPedido::Letra { faixa, legendas, idioma } => self.letra(&faixa, legendas, idioma.as_deref()),
             CorpoDoPedido::Biblioteca => self.biblioteca(),
             CorpoDoPedido::Entrar { chave } => self.entrar(chave.as_ref().map(|c| c.0.as_str())),
             CorpoDoPedido::Sair => self.sair(),

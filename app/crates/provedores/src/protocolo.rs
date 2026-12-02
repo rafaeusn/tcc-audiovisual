@@ -50,6 +50,15 @@ pub enum CorpoDoPedido {
     },
     /// A biblioteca da conta (capacidade `Biblioteca`): playlists, álbuns e artistas salvos nela, na ordem do serviço.
     Biblioteca,
+    /// A letra de uma faixa (capacidade `Letra`). `legendas`: as legendas do vídeo, no `idioma` pedido (ou nas de
+    /// sempre), em vez da letra. A resposta é `letra`; `ok` quer dizer "não tem".
+    Letra {
+        faixa: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        legendas: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        idioma: Option<String>,
+    },
     /// O rádio (capacidade `Radio`): faixas parecidas com uma faixa ou com um artista (um dos dois), sem a semente. Para
     /// tocar sem fim, o Player pede de novo o rádio da última faixa e tira as repetidas.
     Radio {
@@ -225,6 +234,53 @@ pub enum CorpoDaResposta {
     Ok,
     Conta(Conta),
     Tocador(Box<EstadoDoTocador>),
+    /// A letra pedida (`letra`).
+    Letra {
+        #[serde(default, deserialize_with = "formato_que_se_le")]
+        formato: FormatoDaLetra,
+        conteudo: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        idioma: Option<String>,
+        /// As legendas escritas por gente que o vídeo tem (para a pessoa escolher o idioma).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        legendas: Vec<Legenda>,
+    },
+}
+
+/// Como a letra vem: LRC (com ou sem palavras), TTML ou só o texto.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FormatoDaLetra {
+    Lrc,
+    Ttml,
+    #[default]
+    Texto,
+}
+
+impl FormatoDaLetra {
+    /// O nome que o crate `letras` entende (`letras::achada_do_formato`).
+    pub fn nome(self) -> &'static str {
+        match self {
+            Self::Lrc => "lrc",
+            Self::Ttml => "ttml",
+            Self::Texto => "texto",
+        }
+    }
+}
+
+/// Um idioma de legenda do vídeo.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Legenda {
+    /// O código ("pt", "en", "ja").
+    pub idioma: String,
+    /// O nome para mostrar ("Português").
+    pub nome: String,
+}
+
+/// Um formato que este Player não conhece vale como texto.
+fn formato_que_se_le<'de, D: Deserializer<'de>>(d: D) -> Result<FormatoDaLetra, D::Error> {
+    let valor = Option::<String>::deserialize(d)?;
+    Ok(valor.and_then(|v| serde_json::from_value(serde_json::Value::String(v)).ok()).unwrap_or_default())
 }
 
 impl CorpoDaResposta {
@@ -441,7 +497,7 @@ pub fn em_linha<T: Serialize>(mensagem: &T) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
+#[allow(clippy::expect_used, clippy::panic)]
 mod testes {
     use super::*;
     use crate::modelo::Faixa;
@@ -539,6 +595,15 @@ mod testes {
         assert_eq!(inicio, r#"{"id":2,"pedido":"inicio"}"#);
         let biblioteca = em_linha(&Pedido { id: 4, corpo: CorpoDoPedido::Biblioteca });
         assert_eq!(biblioteca, r#"{"id":4,"pedido":"biblioteca"}"#);
+        let letra = em_linha(&Pedido {
+            id: 7,
+            corpo: CorpoDoPedido::Letra { faixa: "f1".into(), legendas: false, idioma: None },
+        });
+        assert_eq!(letra, r#"{"id":7,"pedido":"letra","faixa":"f1"}"#);
+        let lido = ler_pedido(r#"{"id":8,"pedido":"letra","faixa":"f1","legendas":true,"idioma":"pt"}"#)
+            .expect("linha")
+            .expect("pedido");
+        assert_eq!(lido.corpo, CorpoDoPedido::Letra { faixa: "f1".into(), legendas: true, idioma: Some("pt".into()) });
         let radio =
             em_linha(&Pedido { id: 5, corpo: CorpoDoPedido::Radio { faixa: Some("f1".into()), artista: None } });
         assert_eq!(radio, r#"{"id":5,"pedido":"radio","faixa":"f1"}"#);
@@ -610,6 +675,23 @@ mod testes {
     #[test]
     fn resposta_estragada_vira_erro_para_quem_pediu() {
         // Um detalhe estragado não derruba a lista.
+        let r = ler_resposta(r#"{"id":9,"resposta":"letra","formato":"yrc","conteudo":"x"}"#).expect("lê");
+        assert_eq!(
+            r.corpo,
+            CorpoDaResposta::Letra {
+                formato: FormatoDaLetra::Texto,
+                conteudo: "x".into(),
+                idioma: None,
+                legendas: Vec::new()
+            },
+            "um formato desconhecido vale como texto"
+        );
+        let r = ler_resposta(
+            r#"{"id":9,"resposta":"letra","formato":"lrc","conteudo":"[00:01.00]a","legendas":[{"idioma":"pt","nome":"Português"}]}"#,
+        )
+        .expect("lê");
+        let CorpoDaResposta::Letra { formato, legendas, .. } = r.corpo else { panic!("letra") };
+        assert_eq!((formato, legendas.len()), (FormatoDaLetra::Lrc, 1));
         let r = ler_resposta(r#"{"id":5,"resposta":"itens","itens":[],"detalhe":{"ouvintes":"muitos"}}"#).expect("lê");
         assert_eq!(r.corpo, CorpoDaResposta::itens(Vec::new()));
         let r = ler_resposta(r#"{"id":5,"resposta":"itens","itens":"não é lista"}"#).expect("tem id");

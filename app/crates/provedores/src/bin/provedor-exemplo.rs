@@ -60,13 +60,17 @@ impl Servico for Exemplo {
             servico: "exemplo".into(),
             versao: env!("CARGO_PKG_VERSION").into(),
             protocolo: VERSAO_DO_PROTOCOLO,
-            capacidades: [Capacidade::Busca, Capacidade::Inicio, Capacidade::Artista, Capacidade::Radio]
-                .into_iter()
-                .chain([if tem("--sozinho") { Capacidade::TocaSozinho } else { Capacidade::Audio }])
-                .chain(
-                    self.conta.is_some().then_some([Capacidade::Conta, Capacidade::Biblioteca]).into_iter().flatten(),
-                )
-                .collect(),
+            capacidades: [
+                Capacidade::Busca,
+                Capacidade::Inicio,
+                Capacidade::Artista,
+                Capacidade::Radio,
+                Capacidade::Letra,
+            ]
+            .into_iter()
+            .chain([if tem("--sozinho") { Capacidade::TocaSozinho } else { Capacidade::Audio }])
+            .chain(self.conta.is_some().then_some([Capacidade::Conta, Capacidade::Biblioteca]).into_iter().flatten())
+            .collect(),
             // Sem identidade: o Player usa a inicial e uma cor tirada do nome (o caso dos provedores antigos).
             identidade: None,
             conta: self.conta.clone(),
@@ -110,6 +114,25 @@ impl Servico for Exemplo {
             CorpoDoPedido::Artista { artista } => CorpoDaResposta::itens(
                 self.catalogo.iter().filter(|f| f.artistas.contains(&artista)).cloned().map(Item::Faixa).collect(),
             ),
+            // A letra do exemplo: só a faixa 1 tem (inventada), em LRC; as legendas, em dois idiomas.
+            CorpoDoPedido::Letra { faixa, legendas, idioma } if faixa == "1" => CorpoDaResposta::Letra {
+                formato: provedores::FormatoDaLetra::Lrc,
+                conteudo: if legendas {
+                    format!("[00:01.00]legenda em {}", idioma.as_deref().unwrap_or("en"))
+                } else {
+                    "[00:01.00]primeira linha inventada\n[00:03.00]segunda linha inventada".into()
+                },
+                idioma: Some("pt".into()),
+                legendas: if legendas {
+                    vec![
+                        provedores::Legenda { idioma: "en".into(), nome: "English".into() },
+                        provedores::Legenda { idioma: "pt".into(), nome: "Português".into() },
+                    ]
+                } else {
+                    Vec::new()
+                },
+            },
+            CorpoDoPedido::Letra { .. } => CorpoDaResposta::Ok,
             // O rádio do exemplo: o catálogo inteiro, sem a semente.
             CorpoDoPedido::Radio { faixa, .. } => CorpoDaResposta::itens(
                 self.catalogo.iter().filter(|f| Some(&f.id) != faixa.as_ref()).cloned().map(Item::Faixa).collect(),

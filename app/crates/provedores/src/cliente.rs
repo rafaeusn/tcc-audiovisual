@@ -6,7 +6,8 @@
 
 use crate::modelo::{Detalhe, Item, Prateleira};
 use crate::protocolo::{
-    Apresentacao, Causa, CorpoDaResposta, CorpoDoPedido, Fonte, Pedido, VERSAO_DO_PROTOCOLO, em_linha, ler_resposta,
+    Apresentacao, Causa, CorpoDaResposta, CorpoDoPedido, Fonte, FormatoDaLetra, Legenda, Pedido, VERSAO_DO_PROTOCOLO,
+    em_linha, ler_resposta,
 };
 use nucleo::{CausaDoProvedor, Erro, Resultado};
 use std::collections::HashMap;
@@ -54,6 +55,9 @@ pub fn do_protocolo(c: Causa) -> CausaDoProvedor {
 fn travar<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+/// A letra que um provedor manda: o formato, o conteúdo, o idioma e os idiomas das legendas.
+pub type LetraDoProvedor = (FormatoDaLetra, String, Option<String>, Vec<Legenda>);
 
 /// Um provedor aberto. Soltar o valor pede `tchau` e fecha o programa.
 pub struct Provedor {
@@ -147,6 +151,24 @@ impl Provedor {
     /// O programa ainda está rodando e conversando.
     pub fn vivo(&self) -> bool {
         self.vivo.load(Ordering::Acquire)
+    }
+
+    /// A letra de uma faixa (capacidade `Letra`). `Ok(None)`: o provedor não tem.
+    pub fn letra(
+        &self,
+        faixa: &str,
+        legendas: bool,
+        idioma: Option<&str>,
+        prazo: Duration,
+    ) -> Resultado<Option<LetraDoProvedor>> {
+        let pedido = CorpoDoPedido::Letra { faixa: faixa.into(), legendas, idioma: idioma.map(str::to_string) };
+        match self.pedir(pedido, prazo)? {
+            CorpoDaResposta::Letra { formato, conteudo, idioma, legendas } if !conteudo.trim().is_empty() => {
+                Ok(Some((formato, conteudo, idioma, legendas)))
+            }
+            CorpoDaResposta::Letra { .. } | CorpoDaResposta::Ok => Ok(None),
+            outra => Err(erro(format!("resposta inesperada à letra: {outra:?}"))),
+        }
     }
 
     /// Manda um pedido e espera a resposta por até `prazo`. Uma resposta `erro` do provedor vira [`Erro::Provedor`].

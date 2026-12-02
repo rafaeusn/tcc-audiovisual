@@ -381,6 +381,10 @@ pub struct Player {
     /// A tradução da letra (quando ligada) e o que foi pedido: a chave da música e o idioma.
     pub(crate) traducao: letrista::EstadoDaTraducao,
     pub(crate) traducao_pedida: Option<(String, String)>,
+    /// Os significados do Genius na página Letra: os que chegaram, se estão à mostra e de que música foram pedidos.
+    pub(crate) significados: letrista::Significados,
+    pub(crate) ver_significados: bool,
+    pub(crate) significados_pedidos: Option<String>,
     /// Quando o ponteiro se mexeu pela última vez (os controles da janela mini somem com ele parado).
     pub(crate) ponteiro_em: Instant,
     /// Barra de tarefas, bandeja e janela mini (vazio se o sistema não aceitou a ligação).
@@ -612,6 +616,9 @@ impl Player {
             letra_pela_ilha: false,
             letra_cheia: false,
             traducao: letrista::EstadoDaTraducao::default(),
+            significados: letrista::Significados::default(),
+            ver_significados: false,
+            significados_pedidos: None,
             traducao_pedida: None,
             estilo_visto: (ajustes.tema, ajustes.skin == Skin::Imersiva),
             troca_de_estilo_ate: agora,

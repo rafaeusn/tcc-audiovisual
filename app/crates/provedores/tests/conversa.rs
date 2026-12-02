@@ -96,3 +96,18 @@ fn endereco_vem_do_argumento() {
         outra => unreachable!("{outra:?}"),
     }
 }
+
+#[test]
+fn o_exemplo_responde_a_letra() {
+    let p = abrir();
+    assert!(p.apresentacao().sabe(Capacidade::Letra));
+    let (formato, conteudo, idioma, legendas) = p.letra("1", false, None, PRAZO).expect("pede").expect("tem");
+    assert_eq!(formato, provedores::FormatoDaLetra::Lrc);
+    assert_eq!(conteudo.lines().count(), 2);
+    assert_eq!(idioma.as_deref(), Some("pt"));
+    assert!(legendas.is_empty());
+    let (_, conteudo, _, legendas) = p.letra("1", true, Some("pt"), PRAZO).expect("pede").expect("tem");
+    assert!(conteudo.contains("pt"));
+    assert_eq!(legendas.len(), 2);
+    assert_eq!(p.letra("9", false, None, PRAZO).expect("pede"), None, "não tem");
+}

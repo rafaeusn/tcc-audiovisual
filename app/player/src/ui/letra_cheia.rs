@@ -241,11 +241,22 @@ impl Player {
             format!("Letra: {de_onde}")
         };
         let mut rodape = vec![
-            medidas::apoio()
+            div()
+                .id("letra-cheia-fonte")
                 .flex_1()
                 .min_w(px(0.0))
-                .text_color(branco(0.55))
-                .child(super::linha(fonte))
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .cursor_pointer()
+                .child(medidas::apoio().min_w(px(0.0)).text_color(branco(0.55)).child(super::linha(fonte)))
+                .child(icone("icones/chev-d.svg", medidas::ICONE_MIUDO, branco(0.55)))
+                .occlude()
+                .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.abrir_menu(this.alvo_da_fonte_da_letra(), ev.position());
+                    cx.notify();
+                }))
                 .into_any_element(),
         ];
         if destaque {

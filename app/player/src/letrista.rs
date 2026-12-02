@@ -13,7 +13,7 @@
 //! - A interface só lê a última resposta. Nunca espera a rede.
 
 use historico::{Banco, Guardada, LetraGuardada};
-use letras::{Achada, Cliente, Fonte, Linha, Pedido, Registro, ler_lrc};
+use letras::{Achada, Cliente, Fonte, Linha, Pedido, Registro, Respondeu, ler_lrc};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,6 +55,131 @@ pub struct Resposta {
     pub situacao: Situacao,
     /// O acerto da sincronia guardado para esta música (segundos; positivo adianta a letra).
     pub atraso_s: f32,
+    /// Cada fonte ligada, na ordem dos ajustes, e o que ela respondeu nesta faixa (para o menu de fontes).
+    pub fontes: Vec<(Fonte, EstadoDaFonte)>,
+    /// A pessoa escolheu a fonte desta música (senão, a cadeia escolheu).
+    pub escolhida: bool,
+    /// Os idiomas das legendas do vídeo (código e nome), quando já foram perguntadas.
+    pub legendas: Vec<(String, String)>,
+}
+
+/// O que uma fonte disse da faixa de agora.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EstadoDaFonte {
+    /// A letra à mostra é dela.
+    Mostrando,
+    /// Achou (a nota é a de `letras::Achada::nota`: 3 palavra por palavra, 2 por linha, 1 só o texto).
+    Achou {
+        nota: u8,
+        linhas: usize,
+    },
+    NaoAchou,
+    ForaDoAr,
+    /// A cadeia parou antes de chegar nela.
+    NaoPerguntada,
+}
+
+/// Pergunta a uma fonte que só o provedor de um serviço responde (montada pelo Player, que fala com os provedores).
+pub type Pergunta = Box<dyn FnOnce() -> nucleo::Resultado<Option<Achada>> + Send>;
+pub type Perguntas = Vec<(Fonte, Pergunta)>;
+
+/// As fontes ligadas, na ordem, com o que cada uma respondeu; a `mostrada` aparece como tal.
+pub fn estado_das_fontes(
+    ordem: &[Fonte],
+    respostas: &[(Fonte, Respondeu)],
+    mostrada: Option<Fonte>,
+) -> Vec<(Fonte, EstadoDaFonte)> {
+    ordem
+        .iter()
+        .map(|&f| {
+            let estado = if Some(f) == mostrada {
+                EstadoDaFonte::Mostrando
+            } else {
+                match respostas.iter().rev().find(|(g, _)| *g == f).map(|(_, r)| *r) {
+                    Some(Respondeu::Achou { nota, linhas }) => EstadoDaFonte::Achou { nota, linhas },
+                    Some(Respondeu::NaoAchou) => EstadoDaFonte::NaoAchou,
+                    Some(Respondeu::ForaDoAr) => EstadoDaFonte::ForaDoAr,
+                    None => EstadoDaFonte::NaoPerguntada,
+                }
+            };
+            (f, estado)
+        })
+        .collect()
+}
+
+/// O que as fontes responderam para a faixa `chave` (só a de agora fica na memória).
+#[derive(Default)]
+struct Atuais {
+    chave: String,
+    achadas: Vec<Achada>,
+    respostas: Vec<(Fonte, Respondeu)>,
+}
+
+impl Atuais {
+    /// A letra que a fonte `f` achou para `chave`, se já respondeu nesta faixa.
+    fn achada(&self, chave: &str, f: Fonte) -> Option<Achada> {
+        (self.chave == chave).then(|| self.achadas.iter().find(|a| a.fonte == Some(f)).cloned()).flatten()
+    }
+
+    /// Anota a resposta de uma fonte perguntada depois da cadeia.
+    fn anotar(&mut self, f: Fonte, resultado: &nucleo::Resultado<Option<Achada>>) {
+        let r = match resultado {
+            Ok(Some(a)) if a.nota() > 0 => Respondeu::Achou { nota: a.nota(), linhas: a.linhas() },
+            Ok(_) => Respondeu::NaoAchou,
+            Err(_) => Respondeu::ForaDoAr,
+        };
+        self.respostas.retain(|(g, _)| *g != f);
+        self.respostas.push((f, r));
+        if let Ok(Some(a)) = resultado {
+            self.achadas.retain(|b| b.fonte != Some(f));
+            self.achadas.push(a.clone());
+        }
+    }
+}
+
+/// A cadeia, com as fontes da internet pelo `cliente` e as do provedor pelas `perguntas`.
+fn cadeia_com(
+    cliente: Option<&Cliente>,
+    pedido: &Pedido,
+    perguntas: Perguntas,
+    ordem: &[Fonte],
+    preferir_palavra: bool,
+) -> nucleo::Resultado<letras::Cadeia> {
+    let mut perguntas: std::collections::HashMap<Fonte, Pergunta> = perguntas.into_iter().collect();
+    letras::fontes::em_cadeia(
+        |f| {
+            if f.do_provedor() {
+                // Sem pergunta: a faixa não é de um serviço que tenha essa fonte.
+                perguntas.remove(&f).map_or(Ok(None), |p| p())
+            } else {
+                cliente.map_or_else(|| Err(nucleo::Erro::Rede("sem cliente".into())), |c| c.perguntar(f, pedido))
+            }
+        },
+        ordem,
+        preferir_palavra,
+    )
+}
+
+/// Pergunta a uma fonte só (a escolhida no menu).
+fn perguntar_uma(
+    cliente: Option<&Cliente>,
+    pedido: &Pedido,
+    f: Fonte,
+    perguntas: Perguntas,
+) -> nucleo::Resultado<Option<Achada>> {
+    if f.do_provedor() {
+        return perguntas.into_iter().find(|(g, _)| *g == f).map_or(Ok(None), |(_, p)| p());
+    }
+    cliente.map_or_else(|| Err(nucleo::Erro::Rede("sem cliente".into())), |c| c.perguntar(f, pedido))
+}
+
+/// A letra guardada desta música, como está (para quando uma escolha não achou nada).
+fn guardada_agora(banco: Option<&Banco>, chave: &str, agora: i64) -> (Situacao, Option<Fonte>) {
+    match banco.map(|b| b.letra(chave, agora)) {
+        Some(Ok(Guardada::Letra(g))) => (situacao_de(&g), g.fonte.as_deref().and_then(Fonte::da_chave)),
+        Some(Ok(Guardada::SemLetra)) => (Situacao::SemLetra, None),
+        _ => (Situacao::SemLetra, None),
+    }
 }
 
 /// O resultado da última busca feita à mão.
@@ -65,6 +190,17 @@ pub enum Achados {
     Buscando,
     Prontos(Arc<Vec<Registro>>),
     SemRede,
+}
+
+/// Os significados do Genius da música de chave `chave`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Significados {
+    pub chave: String,
+    pub lista: Arc<Vec<letras::Significado>>,
+    /// A resposta chegou (vazia: o Genius não tem a música).
+    pub pronto: bool,
+    /// O Genius não respondeu (sem rede, fora do ar).
+    pub falhou: bool,
 }
 
 /// A tradução da letra de uma música.
@@ -86,8 +222,10 @@ pub struct Procura {
 }
 
 enum Recado {
-    /// A letra da faixa que está tocando (chave, o que se sabe dela).
-    Buscar(String, Pedido),
+    /// A letra da faixa que está tocando (chave, o que se sabe dela, as perguntas aos provedores).
+    Buscar(String, Pedido, Perguntas),
+    /// A pessoa escolheu a fonte da letra da faixa `chave` (`None`: automático). `idioma`: o das legendas.
+    Escolher { chave: String, fonte: Option<Fonte>, idioma: Option<String>, pedido: Pedido, perguntas: Perguntas },
     /// Busca à mão, pelo texto digitado.
     Procurar(String),
     /// A pessoa escolheu esta letra para a faixa de chave dada.
@@ -96,6 +234,8 @@ enum Recado {
     Configurar(Vec<Fonte>, bool),
     /// O acerto da sincronia da música de chave dada.
     Atraso(String, f32),
+    /// Os significados do Genius da música de chave dada.
+    Significados(String, Pedido),
     /// Traduzir as linhas da letra da música de chave dada para o idioma.
     Traduzir { chave: String, idioma: String, linhas: Vec<String>, video_id: Option<String> },
 }
@@ -104,6 +244,7 @@ pub struct Letrista {
     recados: Option<Sender<Recado>>,
     resposta: Arc<Mutex<Resposta>>,
     traducao: Arc<Mutex<EstadoDaTraducao>>,
+    significados: Arc<Mutex<Significados>>,
     procura: Arc<Mutex<Procura>>,
     versao: Arc<AtomicU64>,
 }
@@ -134,7 +275,11 @@ fn enxugar(fila: &mut VecDeque<Recado>) {
             Recado::Buscar(..) => Some(i) == ultima_busca,
             Recado::Procurar(..) => Some(i) == ultima_procura,
             Recado::Traduzir { .. } => Some(i) == ultima_traducao,
-            Recado::Fixar(..) | Recado::Configurar(..) | Recado::Atraso(..) => true,
+            Recado::Fixar(..)
+            | Recado::Configurar(..)
+            | Recado::Atraso(..)
+            | Recado::Escolher { .. }
+            | Recado::Significados(..) => true,
         };
         i += 1;
         fica
@@ -193,10 +338,12 @@ impl Letrista {
         let traducao = Arc::new(Mutex::new(EstadoDaTraducao::default()));
         let versao = Arc::new(AtomicU64::new(0));
         let (recados, chegada) = channel::<Recado>();
+        let significados = Arc::new(Mutex::new(Significados::default()));
         let (r, p, v, tr) = (resposta.clone(), procura.clone(), versao.clone(), traducao.clone());
+        let sg = significados.clone();
         let criada = std::thread::Builder::new().name("letras".into()).spawn(move || {
-            let publicar = |chave: &str, situacao: Situacao, atraso_s: f32| {
-                trocar(&r, Resposta { chave: chave.to_string(), situacao, atraso_s });
+            let publicar = |resposta: Resposta| {
+                trocar(&r, resposta);
                 v.fetch_add(1, Ordering::Release);
             };
             let mut ordem: Vec<Fonte> = Fonte::TODAS.to_vec();
@@ -209,6 +356,8 @@ impl Letrista {
             let mut banco: Option<Banco> = None;
             let mut cliente: Option<Cliente> = None;
             let mut fila: VecDeque<Recado> = VecDeque::new();
+            // O que as fontes responderam para a faixa de agora (para o menu de fontes e para trocar sem rede).
+            let mut atuais = Atuais::default();
             loop {
                 if fila.is_empty() {
                     match chegada.recv() {
@@ -241,8 +390,29 @@ impl Letrista {
                         log::debug!("não foi possível guardar a letra: {e}");
                     }
                 };
-
+                let guardar_escolha = |chave: &str, fonte: Option<&str>| {
+                    if let Some(b) = banco.as_ref()
+                        && let Err(e) = b.guardar_escolha_da_letra(chave, fonte)
+                    {
+                        log::debug!("a escolha da fonte não foi guardada: {e}");
+                    }
+                };
+                let escolhida =
+                    |chave: &str| banco.as_ref().and_then(|b| b.escolha_da_letra(chave).ok().flatten()).is_some();
                 let atraso_de = |chave: &str| banco.as_ref().and_then(|b| b.atraso_da_letra(chave).ok()).unwrap_or(0.0);
+                // A resposta para a tela, com o estado de cada fonte ligada.
+                let resposta = |chave: &str, situacao: Situacao, mostrada: Option<Fonte>, atuais: &Atuais| Resposta {
+                    chave: chave.to_string(),
+                    situacao,
+                    atraso_s: atraso_de(chave),
+                    fontes: estado_das_fontes(
+                        &ordem,
+                        if atuais.chave == chave { &atuais.respostas } else { &[] },
+                        mostrada,
+                    ),
+                    escolhida: escolhida(chave),
+                    legendas: atuais.achada(chave, Fonte::Legendas).map(|a| a.legendas).unwrap_or_default(),
+                };
                 match recado {
                     Recado::Configurar(novas, preferir) => {
                         ordem = novas;
@@ -275,6 +445,19 @@ impl Letrista {
                         trocar(&tr, estado);
                         v.fetch_add(1, Ordering::Release);
                     }
+                    Recado::Significados(chave, pedido) => {
+                        garantir(&mut cliente);
+                        let (lista, falhou) = match cliente.as_ref().map(|c| c.significados(&pedido)) {
+                            Some(Ok(l)) => (l, false),
+                            Some(Err(e)) => {
+                                log::debug!("os significados não vieram: {e}");
+                                (Vec::new(), true)
+                            }
+                            None => (Vec::new(), true),
+                        };
+                        trocar(&sg, Significados { chave, lista: Arc::new(lista), pronto: true, falhou });
+                        v.fetch_add(1, Ordering::Release);
+                    }
                     Recado::Atraso(chave, s) => {
                         if let Some(b) = banco.as_ref()
                             && let Err(e) = b.guardar_atraso_da_letra(&chave, s)
@@ -285,7 +468,7 @@ impl Letrista {
                     Recado::Fixar(chave, registro) => {
                         let guardada = guardada_de(*registro);
                         guardar(&chave, Some(&guardada));
-                        publicar(&chave, situacao_de(&guardada), atraso_de(&chave));
+                        publicar(resposta(&chave, situacao_de(&guardada), None, &atuais));
                     }
                     Recado::Procurar(consulta) => {
                         publicar_procura(&consulta, Achados::Buscando);
@@ -300,14 +483,70 @@ impl Letrista {
                         };
                         publicar_procura(&consulta, achados);
                     }
-                    Recado::Buscar(chave, pedido) => {
-                        let atraso = atraso_de(&chave);
-                        publicar(&chave, Situacao::Buscando, atraso);
+                    Recado::Escolher { chave, fonte: Some(f), idioma, pedido, perguntas } => {
+                        // Uma fonte que já respondeu nesta faixa troca na hora; as outras (e outro idioma de legenda)
+                        // são perguntadas agora.
+                        let ja = if idioma.is_none() { atuais.achada(&chave, f) } else { None };
+                        let resultado = match ja {
+                            Some(a) => Ok(Some(a)),
+                            None => {
+                                garantir(&mut cliente);
+                                perguntar_uma(cliente.as_ref(), &pedido, f, perguntas)
+                            }
+                        };
+                        if atuais.chave != chave {
+                            atuais = Atuais { chave: chave.clone(), ..Atuais::default() };
+                        }
+                        atuais.anotar(f, &resultado);
+                        match resultado {
+                            Ok(Some(a)) => {
+                                let guardada = guardada_da_achada(a);
+                                guardar(&chave, Some(&guardada));
+                                guardar_escolha(&chave, Some(f.chave()));
+                                publicar(resposta(&chave, situacao_de(&guardada), Some(f), &atuais));
+                            }
+                            outro => {
+                                if let Err(e) = outro {
+                                    log::debug!("{} não respondeu: {e}", f.nome());
+                                }
+                                // A letra de antes continua; só o menu muda.
+                                let (situacao, mostrada) = guardada_agora(banco.as_ref(), &chave, agora);
+                                publicar(resposta(&chave, situacao, mostrada, &atuais));
+                            }
+                        }
+                    }
+                    Recado::Escolher { chave, fonte: None, pedido, perguntas, .. } => {
+                        // Automático: a cadeia decide de novo, como numa faixa nova.
+                        guardar_escolha(&chave, None);
+                        garantir(&mut cliente);
+                        let cadeia = cadeia_com(cliente.as_ref(), &pedido, perguntas, &ordem, preferir_palavra);
+                        let situacao = match cadeia {
+                            Ok(c) => {
+                                atuais = Atuais { chave: chave.clone(), achadas: c.achadas, respostas: c.respostas };
+                                let guardada = c.melhor.map(guardada_da_achada);
+                                guardar(&chave, guardada.as_ref());
+                                let mostrada =
+                                    guardada.as_ref().and_then(|g| g.fonte.as_deref()).and_then(Fonte::da_chave);
+                                (guardada.as_ref().map_or(Situacao::SemLetra, situacao_de), mostrada)
+                            }
+                            Err(e) => {
+                                log::debug!("busca da letra falhou: {e}");
+                                (Situacao::SemRede, None)
+                            }
+                        };
+                        publicar(resposta(&chave, situacao.0, situacao.1, &atuais));
+                    }
+                    Recado::Buscar(chave, pedido, perguntas) => {
+                        if atuais.chave != chave {
+                            atuais = Atuais { chave: chave.clone(), ..Atuais::default() };
+                        }
+                        publicar(resposta(&chave, Situacao::Buscando, None, &atuais));
                         // Uma letra de antes das fontes em cadeia: aparece já, e as fontes são perguntadas uma vez.
                         let mut antiga: Option<LetraGuardada> = None;
                         match banco.as_ref().map(|b| b.letra(&chave, agora)) {
                             Some(Ok(Guardada::Letra(guardada))) => {
-                                publicar(&chave, situacao_de(&guardada), atraso);
+                                let mostrada = guardada.fonte.as_deref().and_then(Fonte::da_chave);
+                                publicar(resposta(&chave, situacao_de(&guardada), mostrada, &atuais));
                                 if guardada.fonte.is_some() || guardada.instrumental || nota_da_guardada(&guardada) >= 3
                                 {
                                     continue;
@@ -315,17 +554,22 @@ impl Letrista {
                                 antiga = Some(guardada);
                             }
                             Some(Ok(Guardada::SemLetra)) => {
-                                publicar(&chave, Situacao::SemLetra, atraso);
+                                publicar(resposta(&chave, Situacao::SemLetra, None, &atuais));
                                 continue;
                             }
                             Some(Err(e)) => log::debug!("leitura da letra guardada falhou: {e}"),
                             Some(Ok(Guardada::Nada)) | None => {}
                         }
                         garantir(&mut cliente);
-                        let achado = match cliente.as_ref() {
-                            Some(c) => c.em_cadeia(&pedido, &ordem, preferir_palavra),
-                            None => Err(nucleo::Erro::Rede("sem cliente".into())),
-                        };
+                        let cadeia = cadeia_com(cliente.as_ref(), &pedido, perguntas, &ordem, preferir_palavra);
+                        if let Ok(c) = &cadeia {
+                            atuais = Atuais {
+                                chave: chave.clone(),
+                                achadas: c.achadas.clone(),
+                                respostas: c.respostas.clone(),
+                            };
+                        }
+                        let achado = cadeia.map(|c| c.melhor);
                         if let Some(velha) = antiga {
                             // Só troca se a nova for melhor; senão a antiga ganha a fonte e não é perguntada de novo.
                             let nova = achado.ok().flatten().map(guardada_da_achada);
@@ -334,30 +578,33 @@ impl Letrista {
                                 _ => LetraGuardada { fonte: Some(Fonte::Lrclib.chave().into()), ..velha },
                             };
                             guardar(&chave, Some(&fica));
-                            publicar(&chave, situacao_de(&fica), atraso);
+                            let mostrada = fica.fonte.as_deref().and_then(Fonte::da_chave);
+                            publicar(resposta(&chave, situacao_de(&fica), mostrada, &atuais));
                             continue;
                         }
-                        let situacao = match achado {
+                        let (situacao, mostrada) = match achado {
                             Ok(achada) => {
                                 let guardada = achada.map(guardada_da_achada);
                                 guardar(&chave, guardada.as_ref());
-                                guardada.as_ref().map_or(Situacao::SemLetra, situacao_de)
+                                let mostrada =
+                                    guardada.as_ref().and_then(|g| g.fonte.as_deref()).and_then(Fonte::da_chave);
+                                (guardada.as_ref().map_or(Situacao::SemLetra, situacao_de), mostrada)
                             }
                             Err(e) => {
                                 log::debug!("busca da letra falhou: {e}");
-                                Situacao::SemRede
+                                (Situacao::SemRede, None)
                             }
                         };
-                        publicar(&chave, situacao, atraso);
+                        publicar(resposta(&chave, situacao, mostrada, &atuais));
                     }
                 }
             }
         });
         match criada {
-            Ok(_) => Self { recados: Some(recados), resposta, traducao, procura, versao },
+            Ok(_) => Self { recados: Some(recados), resposta, traducao, significados, procura, versao },
             Err(e) => {
                 log::warn!("busca de letras desligada: {e}");
-                Self { recados: None, resposta, traducao, procura, versao }
+                Self { recados: None, resposta, traducao, significados, procura, versao }
             }
         }
     }
@@ -369,8 +616,21 @@ impl Letrista {
     }
 
     /// Pede a letra de uma faixa. Não espera: o resultado aparece em [`Self::resposta`].
-    pub fn pedir(&self, chave: String, pedido: Pedido) {
-        self.mandar(Recado::Buscar(chave, pedido));
+    pub fn pedir(&self, chave: String, pedido: Pedido, perguntas: Perguntas) {
+        self.mandar(Recado::Buscar(chave, pedido, perguntas));
+    }
+
+    /// Usa a letra da fonte `fonte` (perguntando, se ela ainda não respondeu) na faixa `chave`, e guarda a escolha.
+    /// `None` volta ao automático.
+    pub fn escolher(
+        &self,
+        chave: String,
+        fonte: Option<Fonte>,
+        idioma: Option<String>,
+        pedido: Pedido,
+        perguntas: Perguntas,
+    ) {
+        self.mandar(Recado::Escolher { chave, fonte, idioma, pedido, perguntas });
     }
 
     /// Procura letras pelo texto digitado. O resultado aparece em [`Self::procura`].
@@ -386,6 +646,15 @@ impl Letrista {
     /// Pede a tradução das linhas da letra da música de chave `chave`. O resultado aparece em [`Self::traducao`].
     pub fn traduzir(&self, chave: String, idioma: String, linhas: Vec<String>, video_id: Option<String>) {
         self.mandar(Recado::Traduzir { chave, idioma, linhas, video_id });
+    }
+
+    /// Pede os significados do Genius da música de chave `chave`. O resultado aparece em [`Self::significados`].
+    pub fn pedir_significados(&self, chave: String, pedido: Pedido) {
+        self.mandar(Recado::Significados(chave, pedido));
+    }
+
+    pub fn significados(&self) -> Significados {
+        ler(&self.significados)
     }
 
     pub fn traducao(&self) -> EstadoDaTraducao {
@@ -482,7 +751,7 @@ mod testes {
 
     #[test]
     fn so_o_recado_mais_novo_de_cada_tipo() {
-        let buscar = |c: &str| Recado::Buscar(c.into(), Pedido::default());
+        let buscar = |c: &str| Recado::Buscar(c.into(), Pedido::default(), Vec::new());
         let fixar = |c: &str| Recado::Fixar(c.into(), Box::default());
         let traduzir =
             |c: &str| Recado::Traduzir { chave: c.into(), idioma: "pt".into(), linhas: Vec::new(), video_id: None };
@@ -500,14 +769,49 @@ mod testes {
         let resumo: Vec<String> = fila
             .iter()
             .map(|r| match r {
-                Recado::Buscar(c, _) => format!("buscar {c}"),
+                Recado::Buscar(c, _, _) => format!("buscar {c}"),
+                Recado::Escolher { chave, .. } => format!("escolher {chave}"),
                 Recado::Procurar(c) => format!("procurar {c}"),
                 Recado::Fixar(c, _) => format!("fixar {c}"),
                 Recado::Configurar(..) => "configurar".into(),
                 Recado::Atraso(c, _) => format!("atraso {c}"),
+                Recado::Significados(c, _) => format!("significados {c}"),
                 Recado::Traduzir { chave, .. } => format!("traduzir {chave}"),
             })
             .collect();
         assert_eq!(resumo, ["fixar a", "buscar b", "procurar dois", "fixar b", "traduzir b"]);
+    }
+
+    #[test]
+    fn estado_das_fontes_na_ordem() {
+        let ordem = [Fonte::BetterLyrics, Fonte::Unison, Fonte::Spotify, Fonte::Lrclib];
+        let respostas = [
+            (Fonte::BetterLyrics, letras::Respondeu::NaoAchou),
+            (Fonte::Unison, letras::Respondeu::ForaDoAr),
+            (Fonte::Spotify, letras::Respondeu::Achou { nota: 2, linhas: 30 }),
+        ];
+        assert_eq!(
+            estado_das_fontes(&ordem, &respostas, Some(Fonte::Spotify)),
+            vec![
+                (Fonte::BetterLyrics, EstadoDaFonte::NaoAchou),
+                (Fonte::Unison, EstadoDaFonte::ForaDoAr),
+                (Fonte::Spotify, EstadoDaFonte::Mostrando),
+                (Fonte::Lrclib, EstadoDaFonte::NaoPerguntada),
+            ]
+        );
+        // Uma achada que não está à mostra diz como é.
+        assert_eq!(
+            estado_das_fontes(&ordem[2..3], &respostas, Some(Fonte::Lrclib)),
+            vec![(Fonte::Spotify, EstadoDaFonte::Achou { nota: 2, linhas: 30 })]
+        );
+    }
+
+    #[test]
+    fn a_escolha_e_da_chave() {
+        let achada = Achada { simples: Some("a".into()), fonte: Some(Fonte::Genius), ..Default::default() };
+        let atuais = Atuais { chave: "b".into(), achadas: vec![achada.clone()], respostas: Vec::new() };
+        assert_eq!(atuais.achada("b", Fonte::Genius), Some(achada));
+        assert_eq!(atuais.achada("a", Fonte::Genius), None, "a escolha feita na faixa A não usa o que veio da B");
+        assert_eq!(atuais.achada("b", Fonte::Lrclib), None);
     }
 }

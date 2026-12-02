@@ -27,6 +27,12 @@ pub enum Alvo {
     /// O ⋯ da barra de baixo.
     Barra,
     Visual,
+    /// A fonte da letra: cada fonte ligada e o que respondeu, se a pessoa escolheu, e os idiomas das legendas.
+    FonteDaLetra {
+        fontes: Vec<(letras::Fonte, crate::letrista::EstadoDaFonte)>,
+        escolhida: bool,
+        legendas: Vec<(String, String)>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +67,30 @@ pub enum Acao {
     Comando(Comando),
     /// A saída de som, nas configurações do Windows.
     SaidaDeSom,
+    /// Usar a letra desta fonte (`None`: a cadeia escolhe).
+    EscolherFonte(Option<letras::Fonte>),
+    /// Usar as legendas do YouTube neste idioma.
+    EscolherLegenda(String),
+}
+
+/// O que a fonte respondeu, para o menu.
+fn estado_da_fonte(e: crate::letrista::EstadoDaFonte) -> String {
+    use crate::letrista::EstadoDaFonte as E;
+    match e {
+        E::Mostrando => "mostrando".into(),
+        E::Achou { nota, linhas } => {
+            let como = match nota {
+                3 => "palavra por palavra",
+                2 => "por linha",
+                _ => "só o texto",
+            };
+            let linhas = if linhas == 1 { "1 linha".to_string() } else { format!("{linhas} linhas") };
+            format!("{como}, {linhas}")
+        }
+        E::NaoAchou => "não achou".into(),
+        E::ForaDoAr => "fora do ar".into(),
+        E::NaoPerguntada => "não perguntada".into(),
+    }
 }
 
 /// Uma linha do menu.
@@ -263,6 +293,25 @@ pub fn entradas(alvo: &Alvo, cx: &Contexto) -> Vec<Entrada> {
             ilha.marcada = cx.ilha;
             v.push(ilha);
             v.push(entrada(2, "icones/vol.svg", "Saída de som do Windows", Acao::SaidaDeSom));
+        }
+        Alvo::FonteDaLetra { fontes, escolhida, legendas } => {
+            let mut auto = entrada(0, "icones/swap.svg", "Automático", Acao::EscolherFonte(None));
+            auto.marcada = !*escolhida;
+            v.push(auto);
+            for &(f, estado) in fontes {
+                // As legendas viram uma linha por idioma, quando já se sabe quais o vídeo tem.
+                if f == letras::Fonte::Legendas && !legendas.is_empty() {
+                    for (idioma, nome) in legendas {
+                        let rotulo = format!("{}: {nome}", f.nome());
+                        v.push(entrada(1, "icones/lyrics.svg", rotulo, Acao::EscolherLegenda(idioma.clone())));
+                    }
+                    continue;
+                }
+                let rotulo = format!("{}: {}", f.nome(), estado_da_fonte(estado));
+                let mut e = entrada(1, "icones/lyrics.svg", rotulo, Acao::EscolherFonte(Some(f)));
+                e.marcada = estado == crate::letrista::EstadoDaFonte::Mostrando;
+                v.push(e);
+            }
         }
         Alvo::Visual => {
             for m in [Modelo::Spectral, Modelo::Fluxo, Modelo::Barras] {
@@ -491,5 +540,57 @@ mod testes {
         assert_eq!(lugar((300.0, 300.0), (260.0, 500.0), janela), (300.0, 52.0));
         // Maior que a janela: começa na margem (e rola).
         assert_eq!(lugar((50.0, 50.0), (260.0, 900.0), (300.0, 400.0)).1, 8.0);
+    }
+
+    #[test]
+    fn menu_das_fontes() {
+        use crate::letrista::EstadoDaFonte as E;
+        use letras::Fonte;
+        let alvo = Alvo::FonteDaLetra {
+            fontes: vec![
+                (Fonte::BetterLyrics, E::NaoAchou),
+                (Fonte::Spotify, E::Mostrando),
+                (Fonte::Lrclib, E::Achou { nota: 2, linhas: 40 }),
+                (Fonte::Netease, E::ForaDoAr),
+                (Fonte::Legendas, E::Achou { nota: 2, linhas: 30 }),
+                (Fonte::Genius, E::NaoPerguntada),
+            ],
+            escolhida: false,
+            legendas: vec![("en".into(), "English".into()), ("pt".into(), "Português".into())],
+        };
+        let e = entradas(&alvo, &Contexto::default());
+        let rotulos: Vec<&str> = e.iter().map(|x| x.rotulo.as_str()).collect();
+        assert_eq!(
+            rotulos,
+            vec![
+                "Automático",
+                "Better Lyrics: não achou",
+                "Spotify: mostrando",
+                "LRCLIB: por linha, 40 linhas",
+                "NetEase: fora do ar",
+                "Legendas do YouTube: English",
+                "Legendas do YouTube: Português",
+                "Genius: não perguntada",
+            ]
+        );
+        assert!(e[0].marcada, "sem escolha, o automático vale");
+        assert!(e[2].marcada, "a mostrada fica marcada");
+        assert_eq!(e[1].acao, Acao::EscolherFonte(Some(Fonte::BetterLyrics)));
+        assert_eq!(e[5].acao, Acao::EscolherLegenda("en".into()));
+        let escolhida =
+            Alvo::FonteDaLetra { fontes: vec![(Fonte::Spotify, E::Mostrando)], escolhida: true, legendas: vec![] };
+        let e = entradas(&escolhida, &Contexto::default());
+        assert!(!e[0].marcada);
+        assert_eq!(e[0].acao, Acao::EscolherFonte(None));
+        let palavra = Alvo::FonteDaLetra {
+            fontes: vec![
+                (Fonte::Unison, E::Achou { nota: 3, linhas: 12 }),
+                (Fonte::Genius, E::Achou { nota: 1, linhas: 1 }),
+            ],
+            escolhida: false,
+            legendas: vec![],
+        };
+        let rotulos: Vec<String> = entradas(&palavra, &Contexto::default()).into_iter().map(|x| x.rotulo).collect();
+        assert_eq!(rotulos[1..], ["Unison: palavra por palavra, 12 linhas", "Genius: só o texto, 1 linha"]);
     }
 }

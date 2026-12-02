@@ -274,7 +274,19 @@ pub const PALETAS: [Paleta; 6] = [
 ];
 
 /// As fontes de letra que o app conhece, na ordem padrão (as mesmas de `letras::Fonte`).
-pub const FONTES_DE_LETRA: [&str; 3] = ["better-lyrics", "unison", "lrclib"];
+pub const FONTES_DE_LETRA: [&str; 11] = [
+    "better-lyrics",
+    "unison",
+    "spotify",
+    "amll",
+    "lrclib",
+    "netease",
+    "qq",
+    "kugou",
+    "youtube-music",
+    "legendas-youtube",
+    "genius",
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -565,6 +577,21 @@ mod testes {
     use super::*;
 
     #[test]
+    fn ordem_antiga_ganha_as_fontes_novas_no_fim() {
+        let antiga = Ajustes {
+            letra_fontes: vec!["lrclib".into(), "unison".into(), "better-lyrics".into()],
+            ..Default::default()
+        }
+        .validar();
+        let novas: Vec<&str> =
+            FONTES_DE_LETRA.iter().copied().filter(|f| !["lrclib", "unison", "better-lyrics"].contains(f)).collect();
+        assert_eq!(FONTES_DE_LETRA.len(), 11);
+        assert_eq!(&antiga.letra_fontes[..3], ["lrclib", "unison", "better-lyrics"]);
+        assert_eq!(antiga.letra_fontes[3..].iter().map(String::as_str).collect::<Vec<_>>(), novas);
+        assert!(antiga.letra_fontes_desligadas.is_empty(), "as novas entram ligadas");
+    }
+
+    #[test]
     fn o_tamanho_fica_na_lista() {
         let com = |tamanho| Ajustes { tamanho, ..Default::default() }.validar().tamanho;
         assert_eq!((com(100), com(125), com(0), com(117), com(104), com(999)), (100, 125, 90, 110, 100, 125));
@@ -643,12 +670,13 @@ mod testes {
         assert_eq!(estragada.validar().ilha_solta, None);
         let fontes = Ajustes {
             letra_fontes: vec!["lrclib".into(), "outra".into(), "lrclib".into()],
-            letra_fontes_desligadas: vec!["better-lyrics".into(), "unison".into(), "lrclib".into()],
+            letra_fontes_desligadas: FONTES_DE_LETRA.iter().map(|f| f.to_string()).collect(),
             letra_idioma: "Português do Brasil!".into(),
             ..Default::default()
         }
         .validar();
-        assert_eq!(fontes.letra_fontes, vec!["lrclib", "better-lyrics", "unison"], "as que faltam no fim, sem repetir");
+        assert_eq!(fontes.letra_fontes[0], "lrclib", "a que estava fica na frente");
+        assert_eq!(fontes.letra_fontes.len(), FONTES_DE_LETRA.len(), "as que faltam no fim, sem repetir");
         assert!(!fontes.letra_fontes_desligadas.contains(&"lrclib".into()), "pelo menos uma fica ligada");
         assert_eq!(fontes.letra_idioma, "pt");
         let desligados = Ajustes {

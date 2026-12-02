@@ -506,6 +506,54 @@ fn curtidas_de(embrulho: &Value) -> Option<Item> {
     })
 }
 
+/// O tempo no formato do LRC (`mm:ss.cc`).
+fn marca_lrc(ms: u64) -> String {
+    format!("{:02}:{:02}.{:02}", ms / 60_000, (ms / 1000) % 60, (ms % 1000) / 10)
+}
+
+/// Um número que o Spotify manda às vezes como texto ("1234"), às vezes como número.
+fn ms_de(v: Option<&Value>) -> Option<u64> {
+    let v = v?;
+    v.as_u64().or_else(|| v.as_str()?.parse().ok())
+}
+
+/// A letra do `color-lyrics` (como o Spotifast lê, `lyrics.rs`): `LINE_SYNCED` vira LRC (com `<mm:ss.cc>` antes de cada
+/// sílaba, quando vêm as `syllables`); outra coisa vira texto. Linha vazia ou só "♪" sai.
+pub fn letra_do_spotify(json: &Value) -> Option<(provedores::FormatoDaLetra, String)> {
+    let letra = json.get("lyrics")?;
+    let sincronizada = letra.get("syncType").and_then(Value::as_str) == Some("LINE_SYNCED");
+    let mut linhas = Vec::new();
+    for l in letra.get("lines")?.as_array()? {
+        let texto = l.get("words").and_then(Value::as_str).unwrap_or_default().trim();
+        if texto.is_empty() || texto == "\u{266a}" {
+            continue;
+        }
+        if !sincronizada {
+            linhas.push(texto.to_string());
+            continue;
+        }
+        let Some(t) = ms_de(l.get("startTimeMs")) else { continue };
+        let silabas: Vec<(u64, &str)> = l
+            .get("syllables")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|s| Some((ms_de(s.get("startTimeMs"))?, s.get("chars").and_then(Value::as_str)?)))
+            .collect();
+        if silabas.is_empty() {
+            linhas.push(format!("[{}]{texto}", marca_lrc(t)));
+        } else {
+            let palavras: String = silabas.iter().map(|(ms, c)| format!("<{}>{c}", marca_lrc(*ms))).collect();
+            linhas.push(format!("[{}]{palavras}", marca_lrc(t)));
+        }
+    }
+    if linhas.is_empty() {
+        return None;
+    }
+    let formato = if sincronizada { provedores::FormatoDaLetra::Lrc } else { provedores::FormatoDaLetra::Texto };
+    Some((formato, linhas.join("\n")))
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic)]
 mod testes {
@@ -840,5 +888,37 @@ mod testes {
         assert!(
             matches!(&itens[..], [Item::Album(a)] if a.titulo == "Só o nome" && a.ano.is_none() && a.capa.is_none())
         );
+    }
+
+    #[test]
+    fn spotify_por_linha_vira_lrc() {
+        let j = serde_json::json!({"lyrics": {"syncType": "LINE_SYNCED", "lines": [
+            {"startTimeMs": "1500", "words": "primeira linha inventada"},
+            {"startTimeMs": "3000", "words": "\u{266a}"},
+            {"startTimeMs": 62_250, "words": "segunda linha inventada"}
+        ]}});
+        let (formato, lrc) = letra_do_spotify(&j).expect("letra");
+        assert_eq!(formato, provedores::FormatoDaLetra::Lrc);
+        assert_eq!(lrc, "[00:01.50]primeira linha inventada\n[01:02.25]segunda linha inventada");
+    }
+
+    #[test]
+    fn spotify_sem_tempo_vira_texto() {
+        let j = serde_json::json!({"lyrics": {"syncType": "UNSYNCED", "lines": [
+            {"startTimeMs": "0", "words": "linha um"}, {"startTimeMs": "0", "words": ""}, {"startTimeMs": "0", "words": "linha dois"}
+        ]}});
+        assert_eq!(letra_do_spotify(&j), Some((provedores::FormatoDaLetra::Texto, "linha um\nlinha dois".into())));
+        assert_eq!(letra_do_spotify(&serde_json::json!({"outra": 1})), None);
+    }
+
+    #[test]
+    fn spotify_silabas_viram_palavras() {
+        let j = serde_json::json!({"lyrics": {"syncType": "LINE_SYNCED", "lines": [
+            {"startTimeMs": "1000", "words": "oi mundo", "syllables": [
+                {"startTimeMs": "1000", "chars": "oi "}, {"startTimeMs": "1500", "chars": "mundo"}
+            ]}
+        ]}});
+        let (_, lrc) = letra_do_spotify(&j).expect("letra");
+        assert_eq!(lrc, "[00:01.00]<00:01.00>oi <00:01.50>mundo");
     }
 }

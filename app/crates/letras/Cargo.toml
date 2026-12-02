@@ -13,8 +13,10 @@ serde.workspace = true
 serde_json = "1"
 quick-xml = "0.41"
 any_ascii = "0.3"
-ureq = { version = "2", default-features = false, features = ["native-tls"] }
+# O TLS do Windows para quase tudo; o rustls só para o Genius, que barra o TLS do Windows (403 a qualquer pedido).
+ureq = { version = "2", default-features = false, features = ["native-tls", "tls"] }
 native-tls = "0.2"
+base64 = "0.22"
 
 [lints]
 workspace = true

@@ -303,9 +303,9 @@ impl Player {
         } else {
             self.corpo_letra(super::painel::TamanhoDaLetra::MODULO, cx)
         };
-        div().max_w(px(640.0)).flex().flex_col().items_start().gap(px(16.0)).child(letra).child(
+        let pilula = |id: &'static str, caminho: &'static str, rotulo: &'static str, ligada: bool| {
             medidas::apoio()
-                .id("faixa-letra-cheia")
+                .id(id)
                 .h(px(medidas::FICHA))
                 .px(px(14.0))
                 .flex()
@@ -315,16 +315,71 @@ impl Player {
                 .rounded(px(medidas::PILULA))
                 .border_1()
                 .border_color(c.linha_2)
+                .when(ligada, |d| d.bg(c.hover))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .hover(|s| s.bg(c.hover))
-                .child(icone("icones/expand.svg", medidas::ICONE_LINHA, c.texto))
-                .child("Letra em tela cheia")
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                .child(icone(caminho, medidas::ICONE_LINHA, c.texto))
+                .child(rotulo)
+        };
+        let botoes = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(pilula("faixa-letra-cheia", "icones/expand.svg", "Letra em tela cheia", false).on_click(
+                cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.executar(Comando::LetraTelaCheia, window, cx);
                     cx.notify();
-                })),
-        )
+                }),
+            ))
+            // Os significados do Genius: o que a comunidade diz de cada trecho.
+            .child(pilula("faixa-significados", "icones/info.svg", "Significados", self.ver_significados).on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.ver_significados = !this.ver_significados;
+                    if this.ver_significados {
+                        this.pedir_significados();
+                    }
+                    cx.notify();
+                }),
+            ));
+        div()
+            .max_w(px(640.0))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(16.0))
+            .child(letra)
+            .child(botoes)
+            .when(self.ver_significados, |d| d.child(self.lista_de_significados()))
+    }
+
+    /// Os significados do Genius, na ordem da letra: o trecho anotado e a explicação.
+    fn lista_de_significados(&self) -> Div {
+        let c = self.cores();
+        let lista = match self.significados_de_agora() {
+            None => return self.aviso_da_pagina("Procurando os significados no Genius…"),
+            Some(Err(())) => return self.aviso_da_pagina("O Genius não respondeu agora. Tente de novo mais tarde."),
+            Some(Ok(lista)) => lista,
+        };
+        if lista.is_empty() {
+            return self.aviso_da_pagina("O Genius não tem significados desta música.");
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .children(lista.into_iter().map(|s| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .pl(px(12.0))
+                    .border_l_2()
+                    .border_color(c.linha_2)
+                    .child(medidas::apoio().text_color(c.texto_2).child(s.trecho))
+                    .child(medidas::corpo().text_color(c.texto).child(s.texto))
+            }))
+            .child(medidas::apoio().text_color(c.texto_3).child("Significados do Genius"))
     }
 
     /// O mapa da pré-análise: a energia em barras, na cor do trecho (calma, agitada, intensa), os drops em cima e,

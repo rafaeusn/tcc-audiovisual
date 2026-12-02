@@ -17,8 +17,9 @@ pub use modelo::{
     Album, Artista, Capacidade, Detalhe, Faixa, Item, Playlist, Prateleira, TipoDaPrateleira, TipoDeAlbum,
 };
 pub use protocolo::{
-    Acao, Apresentacao, Causa, Conta, CorpoDaResposta, CorpoDoPedido, EstadoDoTocador, Fonte, Identidade,
-    MAXIMO_DA_LOGO, Parte, Segredo, SituacaoDaConta, SituacaoDaFaixa, SituacaoDoTocador, Tocando, VERSAO_DO_PROTOCOLO,
+    Acao, Apresentacao, Causa, Conta, CorpoDaResposta, CorpoDoPedido, EstadoDoTocador, Fonte, FormatoDaLetra,
+    Identidade, Legenda, MAXIMO_DA_LOGO, Parte, Segredo, SituacaoDaConta, SituacaoDaFaixa, SituacaoDoTocador, Tocando,
+    VERSAO_DO_PROTOCOLO,
 };
 pub use registro::{Instalado, Manifesto, instalados, instalar, remover, restaurar};
 pub use servidor::{EmSegundoPlano, Servico, servir};

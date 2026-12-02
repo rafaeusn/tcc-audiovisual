@@ -212,6 +212,24 @@ pub fn juntar_busca(principal: Vec<Item>, por_tipo: Vec<Vec<Item>>, limite: usiz
     juntos
 }
 
+/// As legendas do YouTube no formato `json3` em LRC por linha: cada `event` com `tStartMs` e o texto dos `segs` juntos
+/// (quebra de linha vira espaço); evento sem texto sai.
+pub fn lrc_das_legendas(json3: &serde_json::Value) -> Option<String> {
+    let linhas: Vec<String> = json3
+        .get("events")?
+        .as_array()?
+        .iter()
+        .filter_map(|e| {
+            let ms = e.get("tStartMs")?.as_u64()?;
+            let texto: String = e.get("segs")?.as_array()?.iter().filter_map(|s| s.get("utf8")?.as_str()).collect();
+            let texto = texto.split_whitespace().collect::<Vec<_>>().join(" ");
+            (!texto.is_empty())
+                .then(|| format!("[{:02}:{:02}.{:02}]{texto}", ms / 60_000, (ms / 1000) % 60, (ms % 1000) / 10))
+        })
+        .collect();
+    (!linhas.is_empty()).then(|| linhas.join("\n"))
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -266,5 +284,17 @@ mod testes {
         let i = provedores::Identidade { cor: Some(COR.into()), logo: Some(include_str!("logo.svg").into()) };
         assert_eq!(i.cor_rgb(), Some(0xFF0000));
         assert!(i.logo_valida().is_some(), "o Player recusaria a logo");
+    }
+
+    #[test]
+    fn legendas_viram_lrc() {
+        let j = serde_json::json!({"events": [
+            {"tStartMs": 0, "dDurationMs": 1000},
+            {"tStartMs": 1500, "segs": [{"utf8": "primeira "}, {"utf8": "linha\ninventada"}]},
+            {"tStartMs": 3000, "segs": [{"utf8": "\n"}]},
+            {"tStartMs": 61_250, "segs": [{"utf8": "segunda"}]}
+        ]});
+        assert_eq!(lrc_das_legendas(&j).as_deref(), Some("[00:01.50]primeira linha inventada\n[01:01.25]segunda"));
+        assert_eq!(lrc_das_legendas(&serde_json::json!({"events": []})), None);
     }
 }

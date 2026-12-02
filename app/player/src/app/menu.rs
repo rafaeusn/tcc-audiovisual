@@ -203,13 +203,21 @@ impl Player {
         match acao {
             Acao::Comando(comando) => return self.executar(comando, window, cx),
             Acao::SaidaDeSom => return cx.open_url("ms-settings:sound"),
+            Acao::EscolherFonte(fonte) => {
+                self.escolher_fonte_da_letra(fonte, None);
+                return cx.notify();
+            }
+            Acao::EscolherLegenda(idioma) => {
+                self.escolher_fonte_da_letra(Some(letras::Fonte::Legendas), Some(idioma));
+                return cx.notify();
+            }
             _ => {}
         }
         match menu.alvo {
             Alvo::Faixa { faixa, tambem, fileira, fila } => self.na_faixa(acao, *faixa, &tambem, &fileira, fila),
             Alvo::Item(item) => self.no_item(&acao, &item),
             Alvo::Local { musica, fila } => self.na_musica(&acao, *musica, fila),
-            Alvo::Barra | Alvo::Visual => {}
+            Alvo::Barra | Alvo::Visual | Alvo::FonteDaLetra { .. } => {}
         }
         cx.notify();
     }

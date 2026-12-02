@@ -40,6 +40,7 @@ mod reconhecedor;
 mod recursos;
 mod remoto;
 mod servicos;
+mod significados;
 mod tema;
 mod ui;
 

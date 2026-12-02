@@ -198,6 +198,7 @@ impl Player {
             }
             self.procura = self.letrista.procura();
             self.traducao = self.letrista.traducao();
+            self.significados = self.letrista.significados();
         }
         self.t_letra += dt;
         if self.t_letra < 0.25 {
@@ -219,22 +220,107 @@ impl Player {
         if duracao.is_none() && self.troca_de_faixa.elapsed() < ESPERA_PELA_DURACAO {
             return;
         }
-        let (titulo, artista) = letras::limpar(&faixa.titulo, &faixa.artista);
-        let chave = letras::chave(&titulo, &artista, duracao);
+        let (chave, titulo, artista) = chave_da_letra(&faixa.titulo, &faixa.artista, duracao);
         let respondida = self.letra.chave == chave && self.letra.situacao != letrista::Situacao::SemRede;
         let pedida = self
             .letra_pedida
             .as_ref()
             .is_some_and(|(c, quando)| *c == chave && (respondida || quando.elapsed() < NOVA_BUSCA_DA_LETRA));
         if !pedida {
-            // Faixa do YouTube Music: o id do vídeo acha a letra na Unison.
-            let video_id = self.video_do_youtube_music();
-            let pedido = letras::Pedido { titulo, artista, album: faixa.album.clone(), duracao_s: duracao, video_id };
-            self.letrista.pedir(chave.clone(), pedido);
+            let pedido = self.pedido_da_letra(titulo, artista, faixa.album.clone(), duracao);
+            let perguntas = self.perguntas_da_letra(None);
+            self.letrista.pedir(chave.clone(), pedido, perguntas);
             self.letra_pedida = Some((chave.clone(), Instant::now()));
         }
         self.chave_letra = Some(chave);
         self.pedir_traducao();
+        if self.ver_significados {
+            self.pedir_significados();
+        }
+    }
+
+    /// A pessoa escolheu a fonte da letra da faixa de agora (`None`: automático; `idioma`: o das legendas).
+    pub(crate) fn escolher_fonte_da_letra(&mut self, fonte: Option<letras::Fonte>, idioma: Option<String>) {
+        let Some(chave) = self.chave_letra.clone() else { return };
+        let Some(faixa) = self.midia.faixa.as_ref() else { return };
+        let duracao = self.midia.posicao.map(|p| p.duracao_s).filter(|d| *d > 1.0);
+        let (_, titulo, artista) = chave_da_letra(&faixa.titulo, &faixa.artista, duracao);
+        let pedido = self.pedido_da_letra(titulo, artista, faixa.album.clone(), duracao);
+        let perguntas = self.perguntas_da_letra(idioma.clone());
+        self.letrista.escolher(chave, fonte, idioma, pedido, perguntas);
+    }
+
+    /// Pede os significados da música de agora (uma vez por música).
+    pub(crate) fn pedir_significados(&mut self) {
+        let Some(chave) = self.chave_letra.clone() else { return };
+        if self.significados_pedidos.as_deref() == Some(chave.as_str()) {
+            return;
+        }
+        let Some(faixa) = self.midia.faixa.as_ref() else { return };
+        let duracao = self.midia.posicao.map(|p| p.duracao_s).filter(|d| *d > 1.0);
+        let (_, titulo, artista) = chave_da_letra(&faixa.titulo, &faixa.artista, duracao);
+        let pedido = self.pedido_da_letra(titulo, artista, faixa.album.clone(), duracao);
+        self.letrista.pedir_significados(chave.clone(), pedido);
+        self.significados_pedidos = Some(chave);
+    }
+
+    /// Os significados da música de agora, na ordem da letra (o trecho e a explicação), quando chegaram; `Err` quando
+    /// o Genius não respondeu.
+    pub(crate) fn significados_de_agora(&self) -> Option<Result<Vec<letras::Significado>, ()>> {
+        let chave = self.chave_letra.as_deref()?;
+        if self.significados.chave != chave || !self.significados.pronto {
+            return None;
+        }
+        if self.significados.falhou {
+            return Some(Err(()));
+        }
+        let linhas = match &self.letra.situacao {
+            letrista::Situacao::Achou(l) if self.letra.chave == chave => l.linhas.clone(),
+            _ => Vec::new(),
+        };
+        let lista = &self.significados.lista;
+        let ordem = crate::significados::em_ordem(&crate::significados::anotar(&linhas, lista));
+        Some(Ok(ordem.into_iter().map(|i| lista[i].clone()).collect()))
+    }
+
+    /// O menu da fonte da letra, para os rodapés da letra.
+    pub(crate) fn alvo_da_fonte_da_letra(&self) -> crate::menu::Alvo {
+        crate::menu::Alvo::FonteDaLetra {
+            fontes: self.letra.fontes.clone(),
+            escolhida: self.letra.escolhida,
+            legendas: self.letra.legendas.clone(),
+        }
+    }
+
+    /// O pedido de letra da faixa de agora: o id do vídeo (faixa do YouTube Music, a Unison acha por ele) e o da faixa
+    /// no Spotify (a AMLL acha por ele).
+    fn pedido_da_letra(
+        &self,
+        titulo: String,
+        artista: String,
+        album: String,
+        duracao_s: Option<f64>,
+    ) -> letras::Pedido {
+        let spotify_id = self.remota_da_letra().filter(|(s, _)| s == "spotify").map(|(_, id)| id);
+        letras::Pedido { titulo, artista, album, duracao_s, video_id: self.video_do_youtube_music(), spotify_id }
+    }
+
+    /// O serviço e o id da faixa de serviço que o Player toca (as do Modo Escuta ficam de fora).
+    fn remota_da_letra(&self) -> Option<(String, String)> {
+        let m = self.local.atual().filter(|_| self.origem_local)?;
+        let r = m.remota.as_ref()?;
+        Some((r.servico.clone(), r.id.clone()))
+    }
+
+    /// As perguntas às fontes de letra que só os provedores respondem, para a faixa de agora. `idioma`: o das legendas.
+    pub(crate) fn perguntas_da_letra(&self, idioma: Option<String>) -> crate::letrista::Perguntas {
+        let Some((servico, id)) = self.remota_da_letra() else { return Vec::new() };
+        let par = self.local.atual().and_then(|m| self.local.remoto.par(m));
+        let par = par.as_ref().map(|p| (p.servico.as_str(), p.id.as_str()));
+        fontes_do_provedor(&servico, &id, par)
+            .into_iter()
+            .filter_map(|(f, s, i)| Some((f, self.local.remoto.pergunta_de_letra(f, &s, &i, idioma.clone())?)))
+            .collect()
     }
 
     /// O id do vídeo da faixa do YouTube Music que está tocando no Player (a Unison acha a letra e guarda a
@@ -246,5 +332,58 @@ impl Player {
             .and_then(|m| m.remota.as_ref())
             .filter(|r| r.servico == "youtube-music")
             .map(|r| r.id.clone())
+    }
+}
+
+/// A chave da letra de uma música (o título e o artista limpos, a duração), e o título e o artista limpos.
+fn chave_da_letra(titulo: &str, artista: &str, duracao: Option<f64>) -> (String, String, String) {
+    let (titulo, artista) = letras::limpar(titulo, artista);
+    (letras::chave(&titulo, &artista, duracao), titulo, artista)
+}
+
+/// As fontes de letra que só o provedor de um serviço responde, para a faixa `id` do `servico` (e o `par` dela pelo Match,
+/// serviço e id): o Spotify só nas faixas de lá; o YouTube Music e as legendas nas de lá ou com par de lá. A música do
+/// computador, as rádios e os podcasts não têm nenhuma.
+pub(crate) fn fontes_do_provedor(
+    servico: &str,
+    id: &str,
+    par: Option<(&str, &str)>,
+) -> Vec<(letras::Fonte, String, String)> {
+    use letras::Fonte;
+    let mut v = Vec::new();
+    if servico == "spotify" && !id.is_empty() {
+        v.push((Fonte::Spotify, servico.to_string(), id.to_string()));
+    }
+    let do_youtube = if servico == "youtube-music" && !id.is_empty() {
+        Some((servico, id))
+    } else {
+        par.filter(|(s, i)| *s == "youtube-music" && !i.is_empty())
+    };
+    if let Some((s, i)) = do_youtube {
+        v.push((Fonte::YoutubeMusic, s.to_string(), i.to_string()));
+        v.push((Fonte::Legendas, s.to_string(), i.to_string()));
+    }
+    v
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use letras::Fonte;
+
+    #[test]
+    fn fontes_do_provedor_por_servico() {
+        let so_fontes = |v: Vec<(Fonte, String, String)>| v.into_iter().map(|(f, _, _)| f).collect::<Vec<_>>();
+        assert!(fontes_do_provedor("", "", None).is_empty(), "música do computador");
+        assert!(fontes_do_provedor("radios", "r1", None).is_empty());
+        assert_eq!(so_fontes(fontes_do_provedor("spotify", "s1", None)), vec![Fonte::Spotify]);
+        assert_eq!(
+            so_fontes(fontes_do_provedor("youtube-music", "v1", None)),
+            vec![Fonte::YoutubeMusic, Fonte::Legendas]
+        );
+        let com_par = fontes_do_provedor("spotify", "s1", Some(("youtube-music", "v9")));
+        assert_eq!(so_fontes(com_par.clone()), vec![Fonte::Spotify, Fonte::YoutubeMusic, Fonte::Legendas]);
+        assert_eq!((com_par[1].1.as_str(), com_par[1].2.as_str()), ("youtube-music", "v9"), "pergunta ao do par");
+        assert_eq!((com_par[0].1.as_str(), com_par[0].2.as_str()), ("spotify", "s1"));
     }
 }

@@ -161,6 +161,10 @@ impl Banco {
                  chave    TEXT PRIMARY KEY,
                  atraso_s REAL NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS escolhas_de_letra (
+                 chave TEXT PRIMARY KEY,
+                 fonte TEXT NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS traducoes_de_letra (
                  chave  TEXT NOT NULL,
                  idioma TEXT NOT NULL,
@@ -442,6 +446,30 @@ impl Banco {
         Ok(())
     }
 
+    /// A fonte que a pessoa escolheu para a letra desta música (a chave da fonte), se escolheu.
+    pub fn escolha_da_letra(&self, chave: &str) -> Resultado<Option<String>> {
+        self.con
+            .query_row("SELECT fonte FROM escolhas_de_letra WHERE chave = ?1", params![chave], |l| l.get(0))
+            .optional()
+            .map_err(erro)
+    }
+
+    /// Guarda a fonte escolhida para a letra desta música (`None` volta ao automático).
+    pub fn guardar_escolha_da_letra(&self, chave: &str, fonte: Option<&str>) -> Resultado<()> {
+        match fonte {
+            Some(f) => self
+                .con
+                .execute(
+                    "INSERT INTO escolhas_de_letra (chave, fonte) VALUES (?1, ?2)
+                     ON CONFLICT(chave) DO UPDATE SET fonte = ?2",
+                    params![chave, f],
+                )
+                .map_err(erro)?,
+            None => self.con.execute("DELETE FROM escolhas_de_letra WHERE chave = ?1", params![chave]).map_err(erro)?,
+        };
+        Ok(())
+    }
+
     /// A tradução guardada da letra desta música para `idioma` (uma por linha).
     pub fn traducao_da_letra(&self, chave: &str, idioma: &str) -> Resultado<Option<Vec<Option<String>>>> {
         let texto: Option<String> = self
@@ -613,6 +641,18 @@ mod testes {
         assert_eq!(b.atraso_da_letra("m").expect("ler"), 1.5);
         b.guardar_atraso_da_letra("m", 0.0).expect("zerar");
         assert_eq!(b.atraso_da_letra("m").expect("ler"), 0.0, "zero apaga");
+    }
+
+    #[test]
+    fn escolha_guardada() {
+        let b = Banco::em_memoria().expect("banco");
+        assert_eq!(b.escolha_da_letra("m").expect("ler"), None);
+        b.guardar_escolha_da_letra("m", Some("netease")).expect("guardar");
+        assert_eq!(b.escolha_da_letra("m").expect("ler").as_deref(), Some("netease"));
+        b.guardar_escolha_da_letra("m", Some("spotify")).expect("trocar");
+        assert_eq!(b.escolha_da_letra("m").expect("ler").as_deref(), Some("spotify"));
+        b.guardar_escolha_da_letra("m", None).expect("apagar");
+        assert_eq!(b.escolha_da_letra("m").expect("ler"), None, "automático apaga");
         assert_eq!(b.traducao_da_letra("m", "pt").expect("ler"), None);
         let t = vec![Some("linha um".to_string()), None, Some("linha três".to_string())];
         b.guardar_traducao_da_letra("m", "pt", &t).expect("guardar");

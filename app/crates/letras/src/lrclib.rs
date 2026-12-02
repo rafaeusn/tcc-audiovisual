@@ -27,6 +27,8 @@ pub struct Pedido {
     pub duracao_s: Option<f64>,
     /// O id do vídeo, quando a faixa é do YouTube Music (a Unison acha a letra por ele).
     pub video_id: Option<String>,
+    /// O id da faixa no Spotify (base62), quando a faixa é de lá (a AMLL acha a letra por ele).
+    pub spotify_id: Option<String>,
 }
 
 /// Uma letra como o LRCLIB devolve.
@@ -97,6 +99,10 @@ pub fn escolher(candidatos: Vec<Registro>, pedido: &Pedido) -> Option<Registro> 
 
 pub struct Cliente {
     pub(crate) agente: ureq::Agent,
+    /// Para o Genius: o anti-robô dele responde 403 à conexão com o TLS do Windows (e 200 ao rustls).
+    pub(crate) agente_rustls: ureq::Agent,
+    /// As fontes que pediram um tempo (um 429) e até quando ficam de lado.
+    pub(crate) descanso: std::sync::Mutex<std::collections::HashMap<crate::Fonte, std::time::Instant>>,
 }
 
 impl Cliente {
@@ -108,7 +114,12 @@ impl Cliente {
             .user_agent(AGENTE)
             .tls_connector(std::sync::Arc::new(tls))
             .build();
-        Ok(Self { agente })
+        let agente_rustls = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(6))
+            .timeout(Duration::from_secs(12))
+            .user_agent(AGENTE)
+            .build();
+        Ok(Self { agente, agente_rustls, descanso: Default::default() })
     }
 
     /// `Ok(None)`: o LRCLIB respondeu e não tem a letra. `Err`: não deu para perguntar (sem internet, por exemplo).
@@ -204,6 +215,7 @@ mod testes {
     fn pedido(duracao: Option<f64>) -> Pedido {
         Pedido {
             video_id: None,
+            spotify_id: None,
             titulo: "Canção de Teste".into(),
             artista: "Banda Tal".into(),
             album: String::new(),

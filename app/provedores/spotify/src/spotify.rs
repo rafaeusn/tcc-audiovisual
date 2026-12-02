@@ -194,6 +194,37 @@ impl Consultas for PelaSessao {
         respostas
     }
 
+    fn letra(&self, id: &str, ate: Instant) -> Result<Option<serde_json::Value>, crate::pathfinder::Falha> {
+        use crate::pathfinder::Falha;
+        use librespot_core::SpotifyUri;
+        use librespot_metadata::{Metadata, Track};
+        let sessao = self.real.sessao().filter(|s| !s.is_invalid()).ok_or(Falha::Sessao)?;
+        let uri =
+            SpotifyUri::from_uri(&format!("spotify:track:{id}")).map_err(|_| Falha::Resposta("id estranho".into()))?;
+        self.real.rt.block_on(async {
+            let pedir = async {
+                // O pedido que o próprio Spotify faz leva a capa do álbum; sem ela, a resposta costuma ser 404.
+                let capa = Track::get(&sessao, &uri)
+                    .await
+                    .ok()
+                    .and_then(|t| t.album.covers.first().and_then(|c| c.id.to_base16().ok()));
+                let consulta = "format=json&vocalRemoval=false&market=from_token";
+                let caminho = match capa {
+                    Some(c) => format!("/color-lyrics/v2/track/{id}/image/spotify:image:{c}?{consulta}"),
+                    None => format!("/color-lyrics/v2/track/{id}?{consulta}"),
+                };
+                sessao.spclient().request_as_json(&reqwest::Method::GET, &caminho, None, None).await
+            };
+            match tokio::time::timeout_at(ate.into(), pedir).await {
+                Ok(Ok(bytes)) => Ok(serde_json::from_slice(&bytes).ok()),
+                // Um redirecionamento também cai aqui: o librespot o arquiva como "não achado".
+                Ok(Err(e)) if e.kind == ErrorKind::NotFound => Ok(None),
+                Ok(Err(e)) => Err(Falha::Resposta(format!("a letra não veio: {e}"))),
+                Err(_) => Err(Falha::Prazo),
+            }
+        })
+    }
+
     fn estacao(&self, semente: &str, ate: Instant) -> Result<Vec<provedores::Faixa>, crate::pathfinder::Falha> {
         use crate::pathfinder::Falha;
         use librespot_core::SpotifyUri;

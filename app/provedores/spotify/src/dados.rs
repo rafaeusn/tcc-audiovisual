@@ -38,6 +38,11 @@ pub trait Consultas: Send + Sync {
     fn estacao(&self, _semente: &str, _ate: Instant) -> Result<Vec<provedores::Faixa>, Falha> {
         Err(Falha::Resposta("sem estação".into()))
     }
+
+    /// A resposta do `color-lyrics` da faixa `id` (base62), pela sessão, como o Spotifast. `Ok(None)`: não tem letra.
+    fn letra(&self, _id: &str, _ate: Instant) -> Result<Option<Value>, Falha> {
+        Ok(None)
+    }
 }
 
 pub struct Dados {
@@ -269,6 +274,21 @@ impl Dados {
             return Err("o Spotify não mandou parecidas para esta música".into());
         }
         Ok(itens)
+    }
+
+    /// A letra da faixa `id`, no formato do protocolo. `Ok(None)`: o Spotify não tem.
+    pub fn letra(&self, id: &str) -> Result<Option<(provedores::FormatoDaLetra, String)>, String> {
+        let ate = Self::prazo();
+        let resposta = match self.fonte.letra(id, ate) {
+            Err(Falha::Sessao) => {
+                let espera = ate.saturating_duration_since(Instant::now()).min(PRAZO_DA_REENTRADA);
+                self.login.reconectar(espera)?;
+                self.fonte.letra(id, ate)
+            }
+            outra => outra,
+        }
+        .map_err(|f| f.frase())?;
+        Ok(resposta.as_ref().and_then(crate::conversao::letra_do_spotify))
     }
 
     /// As playlists, os álbuns e os artistas da conta, na ordem do Spotify, com as Músicas Curtidas primeiro.

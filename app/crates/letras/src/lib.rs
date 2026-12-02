@@ -10,14 +10,17 @@
 //! Quem chama a rede é uma thread própria do app. Tudo aqui é "melhor esforço": sem letra ou sem internet, o
 //! resto do app segue igual.
 
+mod asiaticas;
 pub mod fontes;
+mod genius;
 mod lrc;
 mod lrclib;
 mod texto;
 pub mod traducao;
 pub mod ttml;
 
-pub use fontes::{Achada, Fonte};
+pub use fontes::{Achada, Cadeia, Fonte, Respondeu, achada_do_formato};
+pub use genius::Significado;
 pub use lrc::{Linha, Palavra, cantado, ler_lrc, linha_em};
 pub use lrclib::{Cliente, Pedido, Registro, escolher};
 pub use texto::{chave, limpar, normalizar};

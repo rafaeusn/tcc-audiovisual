@@ -255,6 +255,14 @@ impl Player {
                 letras::Fonte::BetterLyrics => "Palavra por palavra (precisa do álbum e da duração).",
                 letras::Fonte::Unison => "Base aberta e comunitária; acha as faixas do YouTube Music pelo vídeo.",
                 letras::Fonte::Lrclib => "Base aberta de letras sincronizadas por linha.",
+                letras::Fonte::Spotify => "A letra do próprio Spotify, nas faixas de lá (com a conta).",
+                letras::Fonte::Amll => "Letras feitas à mão, sílaba por sílaba, por voluntários.",
+                letras::Fonte::Netease => "Base chinesa, boa para música asiática.",
+                letras::Fonte::Qq => "Base chinesa, boa para música asiática.",
+                letras::Fonte::Kugou => "Base chinesa, boa para música asiática.",
+                letras::Fonte::YoutubeMusic => "A letra em texto do YouTube Music.",
+                letras::Fonte::Legendas => "As legendas escritas por gente dos vídeos (versões ao vivo).",
+                letras::Fonte::Genius => "O texto do Genius, sem tempos, e os significados.",
             };
             let seta = |id: &'static str, icone_: &'static str, ativa: bool| {
                 div()

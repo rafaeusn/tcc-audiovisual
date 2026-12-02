@@ -65,7 +65,7 @@ Dentro de `app/`:
 ```bash
 cargo run -p player                      # abre o app (debug)
 cargo build --release -p player          # release (D:/Rust/target/release/player.exe)
-cargo test --workspace                   # 672 testes em 29/11/2026 (fora os 3 do `visual --test desenho`), todos passando
+cargo test --workspace                   # 698 testes em 02/12/2026 (fora os 3 do `visual --test desenho`), todos passando
 cargo clippy --workspace --all-targets   # tem que sair sem aviso
 cargo fmt --all
 cargo deny check licenses sources        # licenças e fontes (app/deny.toml)
@@ -115,7 +115,7 @@ cargo deny check licenses sources        # licenças e fontes (app/deny.toml)
 | `visual` | Os visuais em wgpu: Spectral (262 mil partículas), Fluxo e Barras, mais o modo seguro |
 | `janela` | Camada DirectComposition por baixo da interface, onde o visual é desenhado sem cópia |
 | `historico` | SQLite local: execuções, estatísticas e cache de letras |
-| `letras` | LRC (com palavras), TTML (`ttml.rs`), as fontes em cadeia (`fontes.rs`: Better Lyrics, Unison, LRCLIB; `em_cadeia`), tradução pela Unison e letras latinas (`traducao.rs`, `any_ascii`) |
+| `letras` | LRC (com palavras), TTML (`ttml.rs`), as fontes em cadeia (`fontes.rs`: Better Lyrics, Unison, AMLL, LRCLIB; `em_cadeia` devolve a `Cadeia` com o que cada fonte respondeu; `Cliente::chamar`, 3 s por fonte e o descanso depois de um 429; `asiaticas.rs`: NetEase, QQ, KuGou; `genius.rs`: o texto pelo `embed.js` e os significados), tradução pela Unison e letras latinas (`traducao.rs`, `any_ascii`). As fontes do Spotify, do YouTube Music e das legendas (`Fonte::do_provedor`) são perguntadas pelo Player, pelo pedido `letra` do protocolo |
 | `integracao` | Windows: botões na miniatura da barra de tarefas, bandeja, janela mini (subclasse da janela); a janela da Ilha (`ilha.rs` + `sistema_ilha.rs`: sempre por cima, sem ativar, os monitores (`monitores`, `monitor_no_ponto`, com o nome de cada um), tela cheia de outro app, movimento reduzido) |
 | `modulos` | Formato dos módulos da Loja: manifesto TOML, catálogo fechado de ações com motivo, aceite, bloqueio, instalados |
 | `servicos` | Last.fm (autorização desktop e scrobble), Discord (Rich Presence pelo canal local), cofre DPAPI |
@@ -222,7 +222,13 @@ thread.** Pedidos seguem por canal (`mpsc`).
 
 ## 5. Ambiente do PC do Rafael (importante)
 
-- **Erro 4551 (Controle Inteligente de Aplicativos)** bloqueia de vez em quando um exe ou uma DLL de proc-macro
+- **Desde 02/12/2026 o Controle Inteligente de Aplicativos está desligado** (o Rafael desligou: depois de reinstalar as Build Tools,
+  ele bloqueava toda DLL de macro e todo script de build novo, e nada compilava). O Windows 11 não deixa ligá-lo de novo sem
+  reinstalar. O que segue sobre o erro 4551 fica de registro. **As Build Tools**: o Rafael desinstalou o Visual Studio em
+  01/12; em 02/12 voltaram pelo `winget` só o compilador C++ x64 (MSVC 14.44, em `D:\BuildTools`) e o Windows 11 SDK
+  10.0.22621. Sem elas, o Bash acha o `link` do Git no lugar do `link.exe` ("extra operand ... symbols.o") e o PowerShell
+  diz "linker `link.exe` not found".
+- **Erro 4551 (Controle Inteligente de Aplicativos)** bloqueava de vez em quando um exe ou uma DLL de proc-macro
   recém-compilados ("can't find crate for X", "LoadLibraryExW ... 4551"). Solução: `cargo clean [--release] -p
   <pacote>` e compilar de novo. Se quase todas as bibliotecas somem de uma vez, o bloqueado é um proc-macro comum a elas
   (em 25/11/2026, o `thiserror-impl`). "can't find crate for `gpui`": `cargo clean -p gpui -p gpui-macros`. Um build
@@ -836,6 +842,33 @@ cookie da conta do Rafael, colado por ele: o agente não cola credenciais), a Bi
 cookie vencendo. Ficou: a janela de login (WebView2) e o login por um Firefox de perfil novo, as outras formas do MixMusic, e
 curtir no YouTube Music.
 
+**Fase 4 do plano v3, parte 1: fontes novas de letra (02/12/2026)**, desenho em
+[`docs/superpowers/specs/2026-11-29-fase4-letras3-design.md`](docs/superpowers/specs/2026-11-29-fase4-letras3-design.md) (a fase em
+4 partes: fontes novas, estilos e bolinha na tela cheia, o cartão para compartilhar, o editor de sincronia com o envio ao LRCLIB),
+resumo em [`docs/f4-letras.md`](docs/f4-letras.md). Onze fontes na cadeia (`letras::Fonte`, a ordem padrão em
+`nucleo::ajustes::FONTES_DE_LETRA`; quem tinha a ordem antiga ganha as novas no fim, ligadas): Better Lyrics, Unison, Spotify,
+AMLL, LRCLIB, NetEase, QQ, KuGou, YouTube Music, Legendas do YouTube e Genius. O protocolo ganhou o pedido `letra { faixa,
+legendas, idioma }` (resposta `letra`, `ok` = não tem; `FormatoDaLetra`, `Legenda`, `Provedor::letra`). O Spotify pede o
+`color-lyrics` com a sessão (como o Spotifast; `conversao::letra_do_spotify`), o YouTube Music dá o texto (`music_lyrics`) e as
+legendas escritas por gente (`player`, em `json3`, `conversao::lrc_das_legendas`). No Player: `Remoto::pergunta_de_letra` (3 s),
+`app::letra::fontes_do_provedor` (Spotify nas faixas de lá; YouTube Music e legendas nas de lá ou com par de lá), a thread das
+letras com `Recado::Escolher` e o estado de cada fonte (`EstadoDaFonte`, `Resposta.fontes`, `escolhida`, `legendas`), a
+escolha no `historico` (`escolhas_de_letra`), o menu "Escolher outra fonte" (`menu::Alvo::FonteDaLetra`, aberto pelo rodapé da
+letra no módulo, na aba Letra da faixa e na tela cheia) e os Significados do Genius na aba Letra (`significados.rs`:
+`anotar`, `em_ordem`). Achados no caminho: a busca do KuGou do site respondia vazio (trocada pela do aplicativo de celular), a
+versão de "Lemon" mais perto no NetEase vinha sem letra (ele tenta até 3), a página do Genius responde 403 a programas (o
+texto vem do `embed.js`) e o anti-robô do Genius responde 403 a **qualquer** pedido com o TLS do Windows (o `ureq` com
+`native-tls` e o PowerShell; o `curl` e o `rustls` passam): o Genius usa um agente com `rustls` (`Cliente::agente_rustls`, a
+feature `tls` do `ureq`; o `rustls` e o `ring` já estavam no `Cargo.lock`). Conferido ao vivo, sem mostrar letra: NetEase e QQ
+com uma música chinesa, o YouTube Music (texto e legendas em inglês) e o Spotify (LRC por linha) pelo protocolo, o Genius (texto
+e 20 significados) pelo exemplo. **Conferido numa cópia muda** com a conta do teste da F6: o rodapé "Letra: LRCLIB ⌄" abrindo o
+menu (Automático marcado, LRCLIB mostrando, as outras não perguntadas porque a letra era guardada), escolher o Spotify (a letra
+trocou, "Spotify: mostrando", o automático desmarcado), as legendas de um vídeo sem legenda escrita ("não achou", a letra
+ficou), e os Significados na aba Letra da faixa (o trecho e a explicação, na ordem da letra). Não conferido: a escolha guardada
+ao reabrir (só o teste do banco), a tela cheia com o menu, uma música com legendas em vários idiomas no menu, a AMLL e o KuGou
+com uma música que eles tenham. Ficou: a regra das legendas de outro serviço "com a mesma duração ±3 s" ficou com o casador do
+Match; as músicas do Modo Escuta não perguntam aos provedores; o menu de fontes não rola (muitas legendas passam da janela baixa).
+
 **F4, Letras 2.0 (22/11/2026)**, em [`docs/f4-letras.md`](docs/f4-letras.md): fontes em cadeia (Better Lyrics, Unison,
 LRCLIB; ordem e liga/desliga em Configurações › Letras; "Preferir palavra por palavra"), TTML convertido em LRC com
 palavras, o rodapé diz a fonte, o acerto de sincronia guardado por música, tradução pela Unison (5 idiomas, guardada
@@ -987,7 +1020,7 @@ acima) e a remodelagem.
 | 1 | Arrumar a casa: CI no GitHub, os consertos pequenos e uma sessão de conferência com o Rafael | Feita em 26/11/2026 (o CI passa; a conferência do Claude achou 2 defeitos, já consertados, [roteiro](docs/conferencia-fase1.md)); falta o que só o Rafael confere |
 | 2 | Modo Escuta preciso + reconhecer (a F7 do v2): SongRec, alinhar ao som ao vivo, etiquetar as locais, compassos que não são 4/4 | Feita: partes 1 a 3 (o modo preciso, achar no computador, reconhecer pelo som) em 27/11/2026, a 4 (dar nome às músicas sem nome) e a 5 (compassos de 3 tempos) em 28/11 |
 | 3 | Mais provedores (a F11 do v2): cache de pedaços, rádio, SoundCloud, rádios ao vivo, podcasts, conta do YouTube Music, a biografia em português (sem perdas e Deezer saíram em 29/11) | Partes 1 a 5 (o cache de pedaços, o rádio, o SoundCloud, as rádios ao vivo e os podcasts por RSS) feitas em 28/11/2026 e a 6 (a conta do YouTube Music, colando os cookies) em 29/11; os podcasts do YouTube Music ficaram |
-| 4 | Letras 3: fontes novas, estilos e bolinha, cartão, editor de sincronia | |
+| 4 | Letras 3: fontes novas, estilos e bolinha, cartão, editor de sincronia (com o envio ao LRCLIB) | Parte 1 (fontes novas, escolher a fonte, significados do Genius) em 02/12/2026 |
 | 5 | Som e fila (a F8 do v2): arrastar para reordenar, crossfade no compasso, modo DJ, lixeira, A-B, timer, ReplayGain de álbum, R128, AutoEq | |
 | 6 | Visual: MilkDrop, Canvas e capas animadas, a letra no visual, medidor de flashes | |
 | 7 | Juntos e controle (a F9 do v2): salas, celular, MCP, OBS, Chromecast | |

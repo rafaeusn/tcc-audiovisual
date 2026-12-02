@@ -62,6 +62,7 @@ impl Servico for Spotify {
                 Capacidade::Artista,
                 Capacidade::Playlists,
                 Capacidade::Radio,
+                Capacidade::Letra,
                 Capacidade::Conta,
                 Capacidade::Biblioteca,
                 Capacidade::TocaSozinho,
@@ -106,6 +107,7 @@ impl Servico for Spotify {
             | CorpoDoPedido::Artista { .. }
             | CorpoDoPedido::Playlist { .. }
             | CorpoDoPedido::Radio { .. }
+            | CorpoDoPedido::Letra { .. }
             | CorpoDoPedido::Biblioteca => Ok(Box::new(move || pagina(&login, &dados, pedido))),
             outro => Err(outro),
         }
@@ -157,6 +159,15 @@ fn pagina(login: &Login, dados: &dados::Dados, pedido: CorpoDoPedido) -> CorpoDa
         CorpoDoPedido::Playlist { playlist } => com_detalhe(dados.playlist(&playlist)),
         CorpoDoPedido::Biblioteca => itens(dados.biblioteca()),
         CorpoDoPedido::Radio { faixa, artista } => itens(dados.radio(faixa.as_deref(), artista.as_deref())),
+        // As legendas são do YouTube: o Spotify só tem a letra.
+        CorpoDoPedido::Letra { legendas: true, .. } => CorpoDaResposta::Ok,
+        CorpoDoPedido::Letra { faixa, .. } => match dados.letra(&faixa) {
+            Ok(Some((formato, conteudo))) => {
+                CorpoDaResposta::Letra { formato, conteudo, idioma: None, legendas: Vec::new() }
+            }
+            Ok(None) => CorpoDaResposta::Ok,
+            Err(e) => erro(e),
+        },
         outro => erro(format!("o provedor do Spotify não sabe responder {outro:?}")),
     }
 }
@@ -277,7 +288,7 @@ mod testes {
         let texto = String::from_utf8(saida).expect("utf-8");
         let linhas: Vec<&str> = texto.lines().collect();
         assert!(
-            linhas[0].contains(r#""busca","inicio","album","artista","playlists","radio","conta""#),
+            linhas[0].contains(r#""busca","inicio","album","artista","playlists","radio","letra","conta""#),
             "{}",
             linhas[0]
         );

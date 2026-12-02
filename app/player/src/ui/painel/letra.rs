@@ -208,7 +208,26 @@ impl Player {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(medidas::apoio().flex_1().min_w(px(0.0)).text_color(c.texto_3).child(fonte))
+            // A fonte abre o menu de fontes: trocar por outra quando a letra veio errada.
+            .child(
+                div()
+                    .id("letra-fonte")
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .child(medidas::apoio().min_w(px(0.0)).text_color(c.texto_3).child(super::super::linha(fonte)))
+                    .child(icone("icones/chev-d.svg", medidas::ICONE_MIUDO, c.texto_3))
+                    .child(self.marca("letra-fonte"))
+                    .on_hover(self.ao_pairar("letra-fonte", None, "Escolher outra fonte", cx))
+                    .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.abrir_menu(this.alvo_da_fonte_da_letra(), ev.position());
+                        cx.notify();
+                    })),
+            )
             .child(
                 div()
                     .id("letra-cheia")
