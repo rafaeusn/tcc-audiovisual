@@ -170,6 +170,12 @@ impl Banco {
                  idioma TEXT NOT NULL,
                  linhas TEXT NOT NULL,
                  PRIMARY KEY (chave, idioma)
+             );
+             CREATE TABLE IF NOT EXISTS letras_editadas (
+                 chave        TEXT PRIMARY KEY,
+                 lrc          TEXT NOT NULL,
+                 sincronizada INTEGER NOT NULL,
+                 editada_em   INTEGER NOT NULL
              );",
         )
         .map_err(erro)?;
@@ -470,6 +476,31 @@ impl Banco {
         Ok(())
     }
 
+    /// A letra que a pessoa editou para esta música (em LRC; sem tempos, todas as linhas em zero) e se ela tem os
+    /// tempos.
+    pub fn letra_editada(&self, chave: &str) -> Resultado<Option<(String, bool)>> {
+        self.con
+            .query_row("SELECT lrc, sincronizada FROM letras_editadas WHERE chave = ?1", params![chave], |l| {
+                Ok((l.get::<_, String>(0)?, l.get::<_, i64>(1)? != 0))
+            })
+            .optional()
+            .map_err(erro)
+    }
+
+    /// Guarda a letra editada desta música (troca a de antes).
+    pub fn guardar_letra_editada(&self, chave: &str, lrc: &str, sincronizada: bool) -> Resultado<()> {
+        let agora =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        self.con
+            .execute(
+                "INSERT INTO letras_editadas (chave, lrc, sincronizada, editada_em) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(chave) DO UPDATE SET lrc = ?2, sincronizada = ?3, editada_em = ?4",
+                params![chave, lrc, i64::from(sincronizada), agora],
+            )
+            .map_err(erro)?;
+        Ok(())
+    }
+
     /// A tradução guardada da letra desta música para `idioma` (uma por linha).
     pub fn traducao_da_letra(&self, chave: &str, idioma: &str) -> Resultado<Option<Vec<Option<String>>>> {
         let texto: Option<String> = self
@@ -658,6 +689,17 @@ mod testes {
         b.guardar_traducao_da_letra("m", "pt", &t).expect("guardar");
         assert_eq!(b.traducao_da_letra("m", "pt").expect("ler"), Some(t));
         assert_eq!(b.traducao_da_letra("m", "en").expect("ler"), None, "cada idioma é um");
+    }
+
+    #[test]
+    fn guarda_e_le_a_edicao() {
+        let b = Banco::em_memoria().expect("banco");
+        assert_eq!(b.letra_editada("m").expect("ler"), None);
+        b.guardar_letra_editada("m", "[00:01.00]linha de teste\n", true).expect("guardar");
+        assert_eq!(b.letra_editada("m").expect("ler"), Some(("[00:01.00]linha de teste\n".to_string(), true)));
+        b.guardar_letra_editada("m", "[00:00.00]outra\n", false).expect("trocar");
+        assert_eq!(b.letra_editada("m").expect("ler"), Some(("[00:00.00]outra\n".to_string(), false)));
+        assert_eq!(b.letra_editada("n").expect("ler"), None, "outra música não tem");
     }
 
     #[test]

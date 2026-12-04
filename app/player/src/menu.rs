@@ -32,6 +32,8 @@ pub enum Alvo {
         fontes: Vec<(letras::Fonte, crate::letrista::EstadoDaFonte)>,
         escolhida: bool,
         legendas: Vec<(String, String)>,
+        /// A pessoa editou a letra desta música, e se a edição está à mostra.
+        edicao: Option<bool>,
     },
 }
 
@@ -71,6 +73,10 @@ pub enum Acao {
     EscolherFonte(Option<letras::Fonte>),
     /// Usar as legendas do YouTube neste idioma.
     EscolherLegenda(String),
+    /// Voltar à edição da pessoa.
+    UsarEdicao,
+    /// Abrir o editor de sincronia.
+    EditarLetra,
 }
 
 /// O que a fonte respondeu, para o menu.
@@ -294,10 +300,15 @@ pub fn entradas(alvo: &Alvo, cx: &Contexto) -> Vec<Entrada> {
             v.push(ilha);
             v.push(entrada(2, "icones/vol.svg", "Saída de som do Windows", Acao::SaidaDeSom));
         }
-        Alvo::FonteDaLetra { fontes, escolhida, legendas } => {
+        Alvo::FonteDaLetra { fontes, escolhida, legendas, edicao } => {
             let mut auto = entrada(0, "icones/swap.svg", "Automático", Acao::EscolherFonte(None));
             auto.marcada = !*escolhida;
             v.push(auto);
+            if let Some(mostrando) = *edicao {
+                let mut e = entrada(1, "icones/editar.svg", "Sua edição", Acao::UsarEdicao);
+                e.marcada = mostrando;
+                v.push(e);
+            }
             for &(f, estado) in fontes {
                 // As legendas viram uma linha por idioma, quando já se sabe quais o vídeo tem.
                 if f == letras::Fonte::Legendas && !legendas.is_empty() {
@@ -312,6 +323,7 @@ pub fn entradas(alvo: &Alvo, cx: &Contexto) -> Vec<Entrada> {
                 e.marcada = estado == crate::letrista::EstadoDaFonte::Mostrando;
                 v.push(e);
             }
+            v.push(entrada(2, "icones/editar.svg", "Editar letra", Acao::EditarLetra));
         }
         Alvo::Visual => {
             for m in [Modelo::Spectral, Modelo::Fluxo, Modelo::Barras] {
@@ -557,6 +569,7 @@ mod testes {
             ],
             escolhida: false,
             legendas: vec![("en".into(), "English".into()), ("pt".into(), "Português".into())],
+            edicao: None,
         };
         let e = entradas(&alvo, &Contexto::default());
         let rotulos: Vec<&str> = e.iter().map(|x| x.rotulo.as_str()).collect();
@@ -571,14 +584,19 @@ mod testes {
                 "Legendas do YouTube: English",
                 "Legendas do YouTube: Português",
                 "Genius: não perguntada",
+                "Editar letra",
             ]
         );
         assert!(e[0].marcada, "sem escolha, o automático vale");
         assert!(e[2].marcada, "a mostrada fica marcada");
         assert_eq!(e[1].acao, Acao::EscolherFonte(Some(Fonte::BetterLyrics)));
         assert_eq!(e[5].acao, Acao::EscolherLegenda("en".into()));
-        let escolhida =
-            Alvo::FonteDaLetra { fontes: vec![(Fonte::Spotify, E::Mostrando)], escolhida: true, legendas: vec![] };
+        let escolhida = Alvo::FonteDaLetra {
+            fontes: vec![(Fonte::Spotify, E::Mostrando)],
+            escolhida: true,
+            legendas: vec![],
+            edicao: None,
+        };
         let e = entradas(&escolhida, &Contexto::default());
         assert!(!e[0].marcada);
         assert_eq!(e[0].acao, Acao::EscolherFonte(None));
@@ -589,8 +607,30 @@ mod testes {
             ],
             escolhida: false,
             legendas: vec![],
+            edicao: None,
         };
         let rotulos: Vec<String> = entradas(&palavra, &Contexto::default()).into_iter().map(|x| x.rotulo).collect();
-        assert_eq!(rotulos[1..], ["Unison: palavra por palavra, 12 linhas", "Genius: só o texto, 1 linha"]);
+        assert_eq!(rotulos[1..3], ["Unison: palavra por palavra, 12 linhas", "Genius: só o texto, 1 linha"]);
+    }
+
+    #[test]
+    fn menu_de_fontes_com_edicao() {
+        use crate::letrista::EstadoDaFonte as E;
+        use letras::Fonte;
+        let alvo = |edicao| Alvo::FonteDaLetra {
+            fontes: vec![(Fonte::Lrclib, E::Achou { nota: 2, linhas: 40 })],
+            escolhida: true,
+            legendas: vec![],
+            edicao,
+        };
+        let e = entradas(&alvo(Some(true)), &Contexto::default());
+        let rotulos: Vec<&str> = e.iter().map(|x| x.rotulo.as_str()).collect();
+        assert_eq!(rotulos, vec!["Automático", "Sua edição", "LRCLIB: por linha, 40 linhas", "Editar letra"]);
+        assert!(!e[0].marcada && e[1].marcada, "a edição à mostra fica marcada");
+        assert_eq!((e[1].acao.clone(), e[3].acao.clone()), (Acao::UsarEdicao, Acao::EditarLetra));
+        let e = entradas(&alvo(Some(false)), &Contexto::default());
+        assert!(!e[1].marcada, "outra fonte à mostra");
+        let e = entradas(&alvo(None), &Contexto::default());
+        assert!(e.iter().all(|x| x.rotulo != "Sua edição"), "sem edição, não aparece");
     }
 }

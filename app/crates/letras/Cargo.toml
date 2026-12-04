@@ -17,6 +17,8 @@ any_ascii = "0.3"
 ureq = { version = "2", default-features = false, features = ["native-tls", "tls"] }
 native-tls = "0.2"
 base64 = "0.22"
+# A prova de trabalho que o LRCLIB pede para publicar uma letra.
+sha2 = "0.10"
 
 [lints]
 workspace = true

@@ -211,6 +211,16 @@ impl Player {
                 self.escolher_fonte_da_letra(Some(letras::Fonte::Legendas), Some(idioma));
                 return cx.notify();
             }
+            Acao::UsarEdicao => {
+                if let Some(chave) = self.chave_letra.clone() {
+                    self.letrista.usar_edicao(chave);
+                }
+                return cx.notify();
+            }
+            Acao::EditarLetra => {
+                self.abrir_editor_da_letra(cx);
+                return cx.notify();
+            }
             _ => {}
         }
         match menu.alvo {

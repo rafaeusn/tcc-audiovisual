@@ -61,6 +61,10 @@ pub struct Resposta {
     pub escolhida: bool,
     /// Os idiomas das legendas do vídeo (código e nome), quando já foram perguntadas.
     pub legendas: Vec<(String, String)>,
+    /// A pessoa editou a letra desta música (a edição fica no menu de fontes).
+    pub tem_edicao: bool,
+    /// A letra à mostra é a edição da pessoa.
+    pub mostrando_edicao: bool,
 }
 
 /// O que uma fonte disse da faixa de agora.
@@ -238,6 +242,10 @@ enum Recado {
     Significados(String, Pedido),
     /// Traduzir as linhas da letra da música de chave dada para o idioma.
     Traduzir { chave: String, idioma: String, linhas: Vec<String>, video_id: Option<String> },
+    /// A pessoa editou a letra da música de chave dada (em LRC; sem tempos, todas as linhas em zero).
+    GuardarEdicao { chave: String, lrc: String, sincronizada: bool },
+    /// Voltar à edição guardada da música de chave dada.
+    UsarEdicao(String),
 }
 
 pub struct Letrista {
@@ -279,7 +287,9 @@ fn enxugar(fila: &mut VecDeque<Recado>) {
             | Recado::Configurar(..)
             | Recado::Atraso(..)
             | Recado::Escolher { .. }
-            | Recado::Significados(..) => true,
+            | Recado::Significados(..)
+            | Recado::GuardarEdicao { .. }
+            | Recado::UsarEdicao(..) => true,
         };
         i += 1;
         fica
@@ -297,7 +307,21 @@ fn garantir(cliente: &mut Option<Cliente>) {
 fn nome_da_fonte(chave: &str) -> String {
     match chave {
         "manual" => "escolhida à mão".into(),
+        EDICAO => "Sua edição".into(),
         c => Fonte::da_chave(c).map_or_else(|| c.to_string(), |f| f.nome().to_string()),
+    }
+}
+
+/// A chave da edição da pessoa, como fonte guardada e como escolha.
+pub const EDICAO: &str = "edicao";
+
+/// A edição da pessoa, como uma letra guardada: a sincronizada é o LRC; a de texto, só as linhas.
+fn guardada_da_edicao(lrc: &str, sincronizada: bool) -> LetraGuardada {
+    LetraGuardada {
+        sincronizada: sincronizada.then(|| lrc.to_string()),
+        simples: Some(letras::texto_simples(&ler_lrc(lrc))),
+        instrumental: false,
+        fonte: Some(EDICAO.into()),
     }
 }
 
@@ -397,8 +421,9 @@ impl Letrista {
                         log::debug!("a escolha da fonte não foi guardada: {e}");
                     }
                 };
-                let escolhida =
-                    |chave: &str| banco.as_ref().and_then(|b| b.escolha_da_letra(chave).ok().flatten()).is_some();
+                let escolha = |chave: &str| banco.as_ref().and_then(|b| b.escolha_da_letra(chave).ok().flatten());
+                let tem_edicao =
+                    |chave: &str| banco.as_ref().and_then(|b| b.letra_editada(chave).ok().flatten()).is_some();
                 let atraso_de = |chave: &str| banco.as_ref().and_then(|b| b.atraso_da_letra(chave).ok()).unwrap_or(0.0);
                 // A resposta para a tela, com o estado de cada fonte ligada.
                 let resposta = |chave: &str, situacao: Situacao, mostrada: Option<Fonte>, atuais: &Atuais| Resposta {
@@ -410,8 +435,23 @@ impl Letrista {
                         if atuais.chave == chave { &atuais.respostas } else { &[] },
                         mostrada,
                     ),
-                    escolhida: escolhida(chave),
+                    escolhida: escolha(chave).is_some(),
                     legendas: atuais.achada(chave, Fonte::Legendas).map(|a| a.legendas).unwrap_or_default(),
+                    tem_edicao: tem_edicao(chave),
+                    mostrando_edicao: escolha(chave).as_deref() == Some(EDICAO),
+                };
+                // Mostra a edição (guardada agora ou de antes): ela vira a letra e a escolha, e o acerto volta a zero
+                // (os tempos dela já são os certos).
+                let mostrar_edicao = |chave: &str, lrc: &str, sincronizada: bool, atuais: &Atuais| {
+                    let guardada = guardada_da_edicao(lrc, sincronizada);
+                    guardar(chave, Some(&guardada));
+                    guardar_escolha(chave, Some(EDICAO));
+                    if let Some(b) = banco.as_ref()
+                        && let Err(e) = b.guardar_atraso_da_letra(chave, 0.0)
+                    {
+                        log::debug!("acerto da letra não zerado: {e}");
+                    }
+                    publicar(resposta(chave, situacao_de(&guardada), None, atuais));
                 };
                 match recado {
                     Recado::Configurar(novas, preferir) => {
@@ -457,6 +497,21 @@ impl Letrista {
                         };
                         trocar(&sg, Significados { chave, lista: Arc::new(lista), pronto: true, falhou });
                         v.fetch_add(1, Ordering::Release);
+                    }
+                    Recado::GuardarEdicao { chave, lrc, sincronizada } => {
+                        if let Some(b) = banco.as_ref()
+                            && let Err(e) = b.guardar_letra_editada(&chave, &lrc, sincronizada)
+                        {
+                            log::warn!("a letra editada não foi guardada: {e}");
+                        }
+                        mostrar_edicao(&chave, &lrc, sincronizada, &atuais);
+                    }
+                    Recado::UsarEdicao(chave) => {
+                        if let Some((lrc, sincronizada)) =
+                            banco.as_ref().and_then(|b| b.letra_editada(&chave).ok().flatten())
+                        {
+                            mostrar_edicao(&chave, &lrc, sincronizada, &atuais);
+                        }
                     }
                     Recado::Atraso(chave, s) => {
                         if let Some(b) = banco.as_ref()
@@ -666,6 +721,16 @@ impl Letrista {
         self.mandar(Recado::Atraso(chave, atraso_s));
     }
 
+    /// Guarda a letra que a pessoa editou para a música `chave` e a mostra (ela fica escolhida).
+    pub fn guardar_edicao(&self, chave: String, lrc: String, sincronizada: bool) {
+        self.mandar(Recado::GuardarEdicao { chave, lrc, sincronizada });
+    }
+
+    /// Volta a mostrar a edição guardada da música `chave`.
+    pub fn usar_edicao(&self, chave: String) {
+        self.mandar(Recado::UsarEdicao(chave));
+    }
+
     /// Usa `registro` como a letra da faixa de chave `chave`, e guarda a escolha.
     pub fn fixar(&self, chave: String, registro: Registro) {
         self.mandar(Recado::Fixar(chave, Box::new(registro)));
@@ -777,6 +842,8 @@ mod testes {
                 Recado::Atraso(c, _) => format!("atraso {c}"),
                 Recado::Significados(c, _) => format!("significados {c}"),
                 Recado::Traduzir { chave, .. } => format!("traduzir {chave}"),
+                Recado::GuardarEdicao { chave, .. } => format!("editar {chave}"),
+                Recado::UsarEdicao(c) => format!("usar a edição {c}"),
             })
             .collect();
         assert_eq!(resumo, ["fixar a", "buscar b", "procurar dois", "fixar b", "traduzir b"]);
@@ -804,6 +871,52 @@ mod testes {
             estado_das_fontes(&ordem[2..3], &respostas, Some(Fonte::Lrclib)),
             vec![(Fonte::Spotify, EstadoDaFonte::Achou { nota: 2, linhas: 30 })]
         );
+    }
+
+    /// Espera a thread responder (a versão mudar) e devolve a resposta.
+    fn esperar(l: &Letrista, antes: u64) -> Resposta {
+        let fim = std::time::Instant::now() + Duration::from_secs(10);
+        while l.versao() == antes && std::time::Instant::now() < fim {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        l.resposta()
+    }
+
+    #[test]
+    fn edicao_vence_e_volta() {
+        let l = Letrista::iniciar(None);
+        // Sem fontes ligadas: o automático não vai à rede.
+        l.configurar(Vec::new(), false);
+        let v = l.versao();
+        l.guardar_edicao("m".into(), "[00:01.00]linha de teste\n[00:03.00]outra linha\n".into(), true);
+        let r = esperar(&l, v);
+        let Situacao::Achou(letra) = &r.situacao else { panic!("devia mostrar a edição: {r:?}") };
+        assert_eq!(letra.fonte.as_deref(), Some("Sua edição"));
+        assert!(letra.sincronizada && r.tem_edicao && r.mostrando_edicao && r.escolhida);
+        assert_eq!(r.atraso_s, 0.0);
+
+        let v = l.versao();
+        l.escolher("m".into(), None, None, Pedido::default(), Vec::new());
+        let r = esperar(&l, v);
+        assert_eq!(r.situacao, Situacao::SemLetra, "o automático não acha nada sem fontes");
+        assert!(r.tem_edicao && !r.mostrando_edicao, "a edição continua no menu");
+
+        let v = l.versao();
+        l.usar_edicao("m".into());
+        let r = esperar(&l, v);
+        assert!(r.mostrando_edicao, "volta à edição");
+        let Situacao::Achou(letra) = &r.situacao else { panic!("devia mostrar a edição") };
+        assert_eq!(letra.linhas.len(), 2);
+    }
+
+    #[test]
+    fn edicao_de_texto() {
+        let g = guardada_da_edicao("[00:00.00]um\n[00:00.00]\n[00:00.00]dois\n", false);
+        assert_eq!(g.sincronizada, None);
+        assert_eq!(g.simples.as_deref(), Some("um\n\ndois"));
+        let Situacao::Achou(letra) = situacao_de(&g) else { panic!("devia achar") };
+        assert!(!letra.sincronizada);
+        assert_eq!(letra.fonte.as_deref(), Some("Sua edição"));
     }
 
     #[test]

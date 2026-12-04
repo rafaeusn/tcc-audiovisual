@@ -51,6 +51,27 @@ pub fn trocar(s: &mut String, faixa: Range<usize>, novo: &str) -> Range<usize> {
 }
 
 impl Player {
+    /// O editor da letra, quando ele está no modo de texto (então as letras vão para ele).
+    fn editor_no_texto(&mut self) -> Option<&mut crate::editor_da_letra::Editor> {
+        self.editor.as_mut().filter(|e| e.modo == crate::editor_da_letra::Modo::Texto && self.envio.is_none())
+    }
+
+    /// Manda o texto do sistema ao editor da letra (no modo de texto). As quebras de linha vêm pelo Enter, não por aqui.
+    fn escrever_no_editor(&mut self, faixa: Option<&Range<usize>>, novo: &str, marcar: bool) -> bool {
+        let Some(e) = self.editor_no_texto() else { return false };
+        if let Some(f) = faixa
+            && let Some(l) = e.linhas.get(e.atual)
+        {
+            e.marcado = Some(faixa_em_bytes(&l.texto, f));
+        }
+        let limpo: String = novo.chars().filter(|c| !c.is_control()).collect();
+        if limpo.is_empty() && e.marcado.is_none() {
+            return true;
+        }
+        e.escrever(&limpo, marcar);
+        true
+    }
+
     /// O texto do campo que está recebendo o teclado agora.
     fn campo_ativo(&mut self) -> Option<&mut String> {
         // Lido antes: depois dos empréstimos abaixo, `self` não pode mais ser lido inteiro.
@@ -188,6 +209,12 @@ impl EntityInputHandler for Player {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        if let Some(e) = self.editor_no_texto() {
+            let s = e.linhas.get(e.atual)?.texto.as_str();
+            let bytes = faixa_em_bytes(s, &faixa);
+            *ajustada = Some(para_utf16(s, bytes.start)..para_utf16(s, bytes.end));
+            return Some(s[bytes].to_string());
+        }
         let s = self.campo_ativo()?;
         let bytes = faixa_em_bytes(s, &faixa);
         *ajustada = Some(para_utf16(s, bytes.start)..para_utf16(s, bytes.end));
@@ -195,12 +222,22 @@ impl EntityInputHandler for Player {
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        if let Some(e) = self.editor_no_texto() {
+            let s = e.linhas.get(e.atual)?.texto.as_str();
+            let cursor = para_utf16(s, e.cursor);
+            return Some(UTF16Selection { range: cursor..cursor, reversed: false });
+        }
         let s = self.campo_ativo()?;
         let fim = s.encode_utf16().count();
         Some(UTF16Selection { range: fim..fim, reversed: false })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        if let Some(e) = self.editor.as_ref().filter(|e| e.modo == crate::editor_da_letra::Modo::Texto) {
+            let m = e.marcado.clone()?;
+            let s = e.linhas.get(e.atual)?.texto.as_str();
+            return Some(para_utf16(s, m.start)..para_utf16(s, m.end));
+        }
         let marcado = self.marcado.clone()?;
         let s = match (self.janela_playlist.as_ref(), self.paleta.as_ref()) {
             (Some(j), _) => j.nome.as_str(),
@@ -211,6 +248,9 @@ impl EntityInputHandler for Player {
     }
 
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        if let Some(e) = self.editor_no_texto() {
+            e.marcado = None;
+        }
         self.marcado = None;
     }
 
@@ -221,6 +261,9 @@ impl EntityInputHandler for Player {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.escrever_no_editor(faixa.as_ref(), novo, false) {
+            return cx.notify();
+        }
         let marcado = self.marcado.take();
         let selecionado = self.soltar_selecao() && faixa.is_none() && marcado.is_none();
         let Some(s) = self.campo_ativo() else { return };
@@ -246,6 +289,9 @@ impl EntityInputHandler for Player {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.escrever_no_editor(faixa.as_ref(), novo, true) {
+            return cx.notify();
+        }
         let marcado = self.marcado.take();
         let selecionado = self.soltar_selecao() && faixa.is_none() && marcado.is_none();
         let Some(s) = self.campo_ativo() else { return };

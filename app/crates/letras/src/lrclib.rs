@@ -178,6 +178,126 @@ impl Cliente {
     }
 }
 
+/// Uma letra para publicar no LRCLIB (`/api/publish`). Fica pública, para qualquer app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Publicacao {
+    pub titulo: String,
+    pub artista: String,
+    pub album: String,
+    pub duracao_s: f64,
+    /// O texto, sem os tempos.
+    pub simples: String,
+    /// O LRC por linha, quando a letra tem os tempos.
+    pub sincronizada: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CorpoDaPublicacao<'a> {
+    track_name: &'a str,
+    artist_name: &'a str,
+    album_name: &'a str,
+    duration: i64,
+    plain_lyrics: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    synced_lyrics: Option<&'a str>,
+}
+
+impl Publicacao {
+    /// O JSON que o LRCLIB espera; a duração em segundos inteiros.
+    pub fn corpo(&self) -> String {
+        let corpo = CorpoDaPublicacao {
+            track_name: &self.titulo,
+            artist_name: &self.artista,
+            album_name: &self.album,
+            duration: self.duracao_s.round() as i64,
+            plain_lyrics: &self.simples,
+            synced_lyrics: self.sincronizada.as_deref(),
+        };
+        serde_json::to_string(&corpo).unwrap_or_default()
+    }
+}
+
+/// Texto hexadecimal em bytes.
+fn hex(texto: &str) -> Option<Vec<u8>> {
+    if texto.is_empty() || !texto.len().is_multiple_of(2) || !texto.is_ascii() {
+        return None;
+    }
+    (0..texto.len()).step_by(2).map(|i| u8::from_str_radix(&texto[i..i + 2], 16).ok()).collect()
+}
+
+/// O SHA-256 de `prefixo` + `nonce` não passa do alvo (comparados byte a byte, como o LRCLIB e o LRCGET fazem).
+fn serve(prefixo: &str, nonce: u64, alvo: &[u8]) -> bool {
+    use sha2::Digest;
+    let resumo = sha2::Sha256::digest(format!("{prefixo}{nonce}").as_bytes());
+    resumo.as_slice() <= alvo
+}
+
+/// Quantos números tentar antes de desistir (o LRCLIB pede uns 16 milhões em média; isto é bem mais).
+const TENTATIVAS: u64 = 1 << 34;
+
+/// A prova de trabalho do LRCLIB (como o LRCGET, MIT): o primeiro número cujo SHA-256 de `prefixo` + número não
+/// passa do alvo. Demora (segundos), então roda numa thread. `None` com um alvo que não é um SHA-256 em hexadecimal.
+pub fn resolver_desafio(prefixo: &str, alvo_hex: &str) -> Option<u64> {
+    let alvo = hex(alvo_hex).filter(|a| a.len() == 32)?;
+    (0..TENTATIVAS).find(|&n| serve(prefixo, n, &alvo))
+}
+
+#[derive(Deserialize)]
+struct Desafio {
+    prefix: String,
+    target: String,
+}
+
+impl Cliente {
+    /// Publica a letra no LRCLIB: pede o desafio, resolve e envia. Leva uns segundos; chame de uma thread.
+    pub fn publicar(&self, p: &Publicacao) -> Resultado<()> {
+        let corpo = ler_enviado(self.agente.post(&format!("{RAIZ}/request-challenge")).call())?;
+        let desafio: Desafio =
+            serde_json::from_str(&corpo).map_err(|e| Erro::Rede(format!("resposta inesperada do LRCLIB: {e}")))?;
+        let nonce = resolver_desafio(&desafio.prefix, &desafio.target)
+            .ok_or_else(|| Erro::Rede("o desafio do LRCLIB não deu para resolver".into()))?;
+        let resposta = self
+            .agente
+            .post(&format!("{RAIZ}/publish"))
+            .set("X-Publish-Token", &format!("{}:{nonce}", desafio.prefix))
+            .set("Content-Type", "application/json")
+            .send_string(&p.corpo());
+        match resposta {
+            Ok(r) if r.status() == 201 => Ok(()),
+            Ok(r) => Err(Erro::Rede(format!("o LRCLIB respondeu {}", r.status()))),
+            Err(e) => Err(erro_do_envio(e)),
+        }
+    }
+}
+
+/// O corpo de uma resposta de envio; qualquer código de erro vira erro, com o motivo que o LRCLIB der.
+fn ler_enviado(resposta: Result<ureq::Response, ureq::Error>) -> Resultado<String> {
+    let r = resposta.map_err(erro_do_envio)?;
+    let mut corpo = String::new();
+    r.into_reader().take(MAXIMO_DA_RESPOSTA).read_to_string(&mut corpo).map_err(|e| Erro::Rede(e.to_string()))?;
+    Ok(corpo)
+}
+
+/// "o LRCLIB recusou (400): <motivo>", com o `message` do JSON de erro, quando houver.
+fn erro_do_envio(e: ureq::Error) -> Erro {
+    match e {
+        ureq::Error::Status(codigo, r) => {
+            let mut corpo = String::new();
+            let _ = r.into_reader().take(64 * 1024).read_to_string(&mut corpo);
+            let motivo = serde_json::from_str::<serde_json::Value>(&corpo)
+                .ok()
+                .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_string))
+                .filter(|m| !m.trim().is_empty());
+            Erro::Rede(match motivo {
+                Some(m) => format!("o LRCLIB recusou ({codigo}): {m}"),
+                None => format!("o LRCLIB respondeu {codigo}"),
+            })
+        }
+        e => Erro::Rede(e.to_string()),
+    }
+}
+
 /// O corpo da resposta. `Ok(None)` para "não encontrado"; qualquer outra falha é erro de rede.
 fn ler(resposta: Result<ureq::Response, ureq::Error>) -> Resultado<Option<String>> {
     match resposta {
@@ -221,6 +341,49 @@ mod testes {
             album: String::new(),
             duracao_s: duracao,
         }
+    }
+
+    #[test]
+    fn resolve_um_desafio_facil() {
+        // Alvo com o primeiro byte 0x0F: em média 1 em 16 serve.
+        let alvo = format!("0F{}", "FF".repeat(31));
+        let nonce = resolver_desafio("prefixo-de-teste", &alvo).expect("resolve");
+        assert!(serve("prefixo-de-teste", nonce, &hex(&alvo).expect("hex")), "o achado vale");
+        assert!((0..nonce).all(|n| !serve("prefixo-de-teste", n, &hex(&alvo).expect("hex"))), "é o primeiro");
+    }
+
+    #[test]
+    fn alvo_invalido_nao_resolve() {
+        assert_eq!(resolver_desafio("p", "zz"), None);
+        assert_eq!(resolver_desafio("p", "0F0"), None, "tamanho ímpar");
+        assert_eq!(resolver_desafio("p", ""), None);
+    }
+
+    #[test]
+    fn publicacao_no_formato_do_lrclib() {
+        let p = Publicacao {
+            titulo: "Canção de Teste".into(),
+            artista: "Banda Tal".into(),
+            album: "Disco".into(),
+            duracao_s: 201.6,
+            simples: "linha de teste".into(),
+            sincronizada: Some("[00:01.00]linha de teste\n".into()),
+        };
+        let json: serde_json::Value = serde_json::from_str(&p.corpo()).expect("json");
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "trackName": "Canção de Teste",
+                "artistName": "Banda Tal",
+                "albumName": "Disco",
+                "duration": 202,
+                "plainLyrics": "linha de teste",
+                "syncedLyrics": "[00:01.00]linha de teste\n",
+            })
+        );
+        let so_texto = Publicacao { sincronizada: None, ..p };
+        let json: serde_json::Value = serde_json::from_str(&so_texto.corpo()).expect("json");
+        assert!(json.get("syncedLyrics").is_none(), "sem a sincronizada, o campo não vai");
     }
 
     #[test]

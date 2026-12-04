@@ -183,6 +183,7 @@ impl Player {
     /// Pede a letra da faixa atual quando o módulo Letra está no painel ou a letra está à vista. Sem o módulo na Loja, nada vai
     /// para a rede.
     pub(super) fn atualizar_letra(&mut self, dt: f32) {
+        self.acompanhar_editor();
         // Fechar a tela cheia ou trocar de música encerra a escolha das linhas do cartão.
         if self.cartao.as_ref().is_some_and(|e| !self.letra_cheia || e.chave != self.letra.chave) {
             self.sair_do_cartao();
@@ -296,6 +297,7 @@ impl Player {
             fontes: self.letra.fontes.clone(),
             escolhida: self.letra.escolhida,
             legendas: self.letra.legendas.clone(),
+            edicao: self.letra.tem_edicao.then_some(self.letra.mostrando_edicao),
         }
     }
 
@@ -343,7 +345,7 @@ impl Player {
 }
 
 /// A chave da letra de uma música (o título e o artista limpos, a duração), e o título e o artista limpos.
-fn chave_da_letra(titulo: &str, artista: &str, duracao: Option<f64>) -> (String, String, String) {
+pub(super) fn chave_da_letra(titulo: &str, artista: &str, duracao: Option<f64>) -> (String, String, String) {
     let (titulo, artista) = letras::limpar(titulo, artista);
     (letras::chave(&titulo, &artista, duracao), titulo, artista)
 }

@@ -25,6 +25,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod editar_letra;
 mod letra;
 mod loja;
 mod menu;
@@ -32,6 +33,7 @@ mod midia;
 mod navegar;
 mod radio;
 mod reconhecimento;
+pub(crate) use editar_letra::{EstadoDoEnvio, PASSO_DO_TOQUE};
 pub(crate) use menu::AbaDoPainel;
 pub(crate) use navegar::ALTURA_DO_COMANDO;
 mod salvos;
@@ -425,6 +427,17 @@ pub struct Player {
     pub(crate) cartao: Option<crate::cartao_da_letra::Escolha>,
     /// Um cartão está sendo desenhado (os botões esperam).
     pub(crate) fazendo_cartao: bool,
+    /// O editor de sincronia da letra (na letra em tela cheia).
+    pub(crate) editor: Option<crate::editor_da_letra::Editor>,
+    /// O envio da edição ao LRCLIB: a confirmação, ou enviando.
+    pub(crate) envio: Option<EstadoDoEnvio>,
+    /// Até quando o segundo Esc descarta a edição.
+    pub(crate) descartar_ate: Option<Instant>,
+    /// O último pulo do laço do editor (o tempo da música demora a mudar depois de um pulo).
+    pub(crate) pulo_do_editor: Option<Instant>,
+    /// A lista de linhas do editor, e a linha até onde ela rolou por último.
+    pub(crate) rolagem_do_editor: gpui::ScrollHandle,
+    pub(crate) editor_mostrado: std::cell::Cell<Option<usize>>,
     /// O tema e a skin vistos por último, e até quando o tom do dock troca rápido depois de uma mudança.
     estilo_visto: (Tema, bool),
     troca_de_estilo_ate: Instant,
@@ -623,6 +636,12 @@ impl Player {
             letra_cheia: false,
             cartao: None,
             fazendo_cartao: false,
+            editor: None,
+            envio: None,
+            descartar_ate: None,
+            pulo_do_editor: None,
+            rolagem_do_editor: gpui::ScrollHandle::new(),
+            editor_mostrado: std::cell::Cell::new(None),
             traducao: letrista::EstadoDaTraducao::default(),
             significados: letrista::Significados::default(),
             ver_significados: false,
@@ -1032,6 +1051,8 @@ impl Player {
                     self.paleta = None;
                 } else if self.ficha.is_some() {
                     self.fechar_ficha();
+                } else if self.editor.is_some() {
+                    self.pedir_para_fechar_o_editor();
                 } else if self.cartao.is_some() {
                     self.sair_do_cartao();
                 } else if self.letra_cheia {
@@ -1149,6 +1170,12 @@ impl Player {
                 }
             }
             Comando::LetraTelaCheia => {
+                if self.editor.is_some() && self.letra_cheia {
+                    // Com o editor aberto, fechar a tela cheia é cancelar a edição.
+                    self.pedir_para_fechar_o_editor();
+                    cx.notify();
+                    return;
+                }
                 if self.mini {
                     self.alternar_mini(window);
                 }
@@ -1717,6 +1744,9 @@ impl Player {
             return;
         }
         if self.tecla_de_foco(ev, window, cx) {
+            return;
+        }
+        if self.tecla_no_editor(ev, cx) {
             return;
         }
         if self.paleta.is_some() {

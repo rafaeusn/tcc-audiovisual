@@ -496,11 +496,11 @@ impl Player {
                         })),
                 ),
             )
-            .child(div().pl(px(recuo)).child(self.previa_da_letra(largura_seletor)))
+            .child(div().pl(px(recuo)).child(self.previa_da_letra(largura_seletor, cx)))
     }
 
     /// A prévia do estilo da letra em tela cheia: três linhas inventadas, cantadas palavra por palavra num laço.
-    fn previa_da_letra(&self, largura: f32) -> Div {
+    fn previa_da_letra(&self, largura: f32, cx: &gpui::App) -> Div {
         let linhas = linhas_de_exemplo();
         let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let t = (agora.as_millis() % LACO_DA_PREVIA_MS) as f64 / 1000.0;
@@ -534,6 +534,7 @@ impl Player {
                 reduzido,
                 com_extras: false,
                 escolha: None,
+                app: cx,
             }))
     }
 

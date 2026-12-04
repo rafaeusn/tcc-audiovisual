@@ -20,6 +20,7 @@ pub mod configuracoes;
 mod destinos;
 mod detalhe;
 mod dock;
+mod editor_da_letra;
 mod espacos;
 mod estante;
 mod faixa;

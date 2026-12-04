@@ -24,6 +24,9 @@ fn branco(a: f32) -> Hsla {
 
 impl Player {
     pub(crate) fn ver_letra_cheia(&self, cx: &mut Context<Self>) -> Div {
+        if self.editor.is_some() {
+            return self.ver_editor_da_letra(cx);
+        }
         let a = self.arranjo.janela;
         let (w, h) = (a.w, a.h);
         let margem = if w >= 1100.0 {
@@ -83,6 +86,14 @@ impl Player {
                         cx.notify();
                     }),
                 ))
+            })
+            .when(self.cartao.is_none(), |d| {
+                d.child(botao("letra-cheia-editar", "icones/editar.svg", "Editar a letra").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.abrir_editor_da_letra(cx);
+                        cx.notify();
+                    },
+                )))
             })
             .child(botao("letra-cheia-buscar", "icones/search.svg", "Buscar outra letra").on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
@@ -191,6 +202,7 @@ impl Player {
             reduzido,
             com_extras: escolhendo.is_none(),
             escolha: escolhendo.map(|linhas| Escolhendo { linhas, jogador: cx.weak_entity() }),
+            app: cx,
         });
         let caixa = div().id("letra-cheia-linhas").size_full().child(caixa).on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, _, cx| {
@@ -279,6 +291,37 @@ impl Player {
     }
 }
 
+/// O menor tamanho, em proporção do pedido, a que uma linha longa encolhe para caber em duas linhas.
+const ESCALA_MINIMA: f32 = 0.45;
+
+/// Quanto o tamanho `fonte` precisa encolher (1 = nada) para o texto caber em `max_linhas`; `em_linhas(tamanho)` diz em
+/// quantas linhas ele fica. Encolhe 8% por vez, até `piso`.
+pub(crate) fn escala_que_cabe(
+    fonte: f32,
+    max_linhas: usize,
+    piso: f32,
+    mut em_linhas: impl FnMut(f32) -> usize,
+) -> f32 {
+    let mut escala = 1.0;
+    while escala > piso && em_linhas(fonte * escala) > max_linhas {
+        escala = (escala * 0.92_f32).max(piso);
+    }
+    escala
+}
+
+/// Em quantas linhas o texto fica numa largura, nesta fonte e neste tamanho (as duas medidas das telas).
+fn linhas_do_texto(
+    app: &App,
+    texto: &str,
+    familia: &'static str,
+    peso: FontWeight,
+    tamanho: f32,
+    largura: f32,
+) -> usize {
+    let mut quebra = app.text_system().line_wrapper(Font { weight: peso, ..font(familia) }, px(tamanho));
+    quebra.wrap_line(&[gpui::LineFragment::text(texto)], px(largura)).count() + 1
+}
+
 /// O que a função de desenho das linhas precisa saber.
 pub(crate) struct DesenhoDaLetra<'a> {
     pub linhas: &'a [letras::Linha],
@@ -299,6 +342,8 @@ pub(crate) struct DesenhoDaLetra<'a> {
     pub com_extras: bool,
     /// Escolhendo as linhas do cartão: cada linha vira um botão.
     pub escolha: Option<Escolhendo<'a>>,
+    /// Para medir o texto (a linha longa encolhe para caber).
+    pub app: &'a App,
 }
 
 /// As linhas marcadas para o cartão e quem recebe o clique numa linha.
@@ -324,7 +369,7 @@ fn trechos_das_palavras(texto: &str, palavras: &[letras::Palavra]) -> Vec<(f64, 
 impl Player {
     /// As linhas da letra em tela cheia (e da prévia das Configurações), no estilo escolhido, com a bolinha.
     pub(crate) fn linhas_da_letra_cheia(&self, d: DesenhoDaLetra<'_>) -> Div {
-        let DesenhoDaLetra { linhas, pos, t, atual, destaque, largura, altura, aparencia: ap, base, .. } = d;
+        let DesenhoDaLetra { linhas, pos, t, atual, destaque, largura, altura, aparencia: ap, base, app, .. } = d;
         let n = linhas.len();
         let peso = FontWeight(f32::from(ap.peso));
         let fonte_de = |longe: f32| ap.tamanho(base, longe);
@@ -348,6 +393,17 @@ impl Player {
             let perto = longe.min(1.0);
             let faixa = faixa_atual + (faixa_vizinha - faixa_atual) * perto;
             let fonte = if d.escolha.is_some() { fonte_da_escolha } else { fonte_de(longe) };
+            // A linha que não cabe em duas linhas no tamanho da cantada encolhe (o GPUI cortaria o resto sem aviso). A
+            // proporção sai do maior tamanho, então a linha encolhe por igual enquanto desliza.
+            let fonte = if linhas[k].texto.trim().is_empty() {
+                fonte
+            } else {
+                let maior = if d.escolha.is_some() { fonte_da_escolha } else { fonte_atual };
+                // Escolhendo, a linha marcada tem as margens do botão e o ✓.
+                let margens = if d.escolha.is_some() { 68.0 } else { 0.0 };
+                let em_linhas = |f: f32| linhas_do_texto(app, &linhas[k].texto, ap.familia, peso, f, largura - margens);
+                fonte * escala_que_cabe(maior, 2, ESCALA_MINIMA, em_linhas)
+            };
             let y = if longe <= 1.0 {
                 dist * (faixa_atual + faixa_vizinha) / 2.0
             } else {
@@ -644,5 +700,30 @@ impl Player {
         .left_0()
         .top_0()
         .size_full()
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::escala_que_cabe;
+
+    #[test]
+    fn linha_que_cabe_fica_do_tamanho_pedido() {
+        assert_eq!(escala_que_cabe(52.0, 2, 0.45, |_| 2), 1.0);
+        assert_eq!(escala_que_cabe(52.0, 2, 0.45, |_| 1), 1.0);
+    }
+
+    #[test]
+    fn linha_longa_encolhe_ate_caber_em_duas() {
+        // Um texto de 20 letras largas numa largura de 400: em 52 ele pede 3 linhas.
+        let em_linhas = |f: f32| (f * 20.0 / 400.0).ceil() as usize;
+        let escala = escala_que_cabe(52.0, 2, 0.45, em_linhas);
+        assert!(em_linhas(52.0 * escala) <= 2, "cabe em duas: {escala}");
+        assert!((escala - 0.92_f32.powi(4)).abs() < 1e-4, "o primeiro passo que cabe, sem encolher demais: {escala}");
+    }
+
+    #[test]
+    fn texto_que_nunca_cabe_para_no_piso() {
+        assert_eq!(escala_que_cabe(52.0, 2, 0.45, |_| 9), 0.45);
     }
 }

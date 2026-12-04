@@ -122,3 +122,32 @@ Plano em [`superpowers/plans/2026-12-02-fase4-parte3-cartao.md`](superpowers/pla
   saindo do modo, e o rodapé só de ícones em 700 × 560.
 - Não conferido: "Copiar imagem" colando de verdade em outro app (a área de transferência do Rafael não foi tocada), a janela
   de salvar do Windows, uma música sem capa na tela (só o teste do crate) e o modo saindo ao trocar de música.
+
+## Fase 4 do plano v3, parte 4: o editor de sincronia e o envio ao LRCLIB (04/12/2026)
+
+Plano em [`superpowers/plans/2026-12-04-fase4-parte4-editor.md`](superpowers/plans/2026-12-04-fase4-parte4-editor.md). O envio
+segue o que o LRCGET (MIT) faz: pedir um desafio, achar o número que o resolve (prova de trabalho com SHA-256) e mandar a letra
+com o token.
+
+| Parte | Onde |
+| --- | --- |
+| Escrever o LRC (por linha ou com o tempo de cada palavra) e o texto simples | `letras::escrever_lrc`, `texto_simples` (`lrc.rs`) |
+| O envio: `Publicacao` (o corpo em camelCase, a duração arredondada), o desafio (`resolver_desafio`: SHA-256 de prefixo + número menor ou igual ao alvo, byte a byte) e `Cliente::publicar` (`request-challenge`, depois `publish` com `X-Publish-Token`; 201 é certo) | `letras::lrclib` |
+| A edição guardada por música | `historico`: `letras_editadas`, `letra_editada`, `guardar_letra_editada` |
+| O editor, só lógica e testado: linhas com o tempo e o de cada palavra, cursor e tecla morta, quebrar e juntar linhas, colar, marcar (com o atraso do toque), desfazer, acertar, o laço da linha e o resultado com os erros ("Falta o tempo da linha 3", "A linha 5 começa antes da 4") | `player/src/editor_da_letra.rs` (`Editor`) |
+| A fonte "Sua edição" na thread das letras (vence a cadeia, zera o acerto) e no menu da fonte, com "Editar letra" | `letrista.rs` (`EDICAO`, `Recado::GuardarEdicao`, `UsarEdicao`), `menu.rs` (`Acao::UsarEdicao`, `EditarLetra`) |
+| Abrir, guardar, descartar (segundo Esc em 3 s), o laço do Ritmo, as teclas, o envio numa thread | `app/editar_letra.rs` |
+| A tela (por cima da letra em tela cheia: topo, Texto/Ritmo, a lista das linhas com o tempo, a confirmação do envio) e o texto do sistema indo à linha atual | `ui/editor_da_letra.rs`, `ui/campo.rs` |
+
+- Conferido numa cópia muda, com a música e a letra inventadas da parte 3: abrir pelo lápis, escrever com acento, quebrar e
+  juntar linhas, descer 20 linhas (a lista acompanha), o Ritmo (entrou 1 s antes da linha, duas marcas gravadas, o laço voltando
+  de 15,11 s a 8,50 s no registro), Guardar ("Letra guardada", o rodapé "Letra: Sua edição", o acerto em 0), o menu com "Sua
+  edição" marcada e "Editar letra", a confirmação do envio (32 linhas, com os tempos) e Cancelar nela, uma música sem álbum nem
+  letra (o editor vazio, duas linhas escritas, Enviar apagado com "Falta o álbum desta música") e a música trocando no meio
+  ("A edição foi descartada: a música mudou"). Achado e consertado na conferência: a lista não rolava até a linha atual.
+- Não conferido: **o envio de verdade ao LRCLIB** (fica para quando o Rafael quiser, com uma música dele; o desafio e o corpo
+  têm testes), "Colar a letra" (a área de transferência do Rafael não foi tocada), o modo por palavra marcado na tela, o atraso
+  do toque, ← → no Ritmo e um IME de verdade.
+- Consertado no mesmo dia (da parte 2): na tela cheia, uma linha longa demais para duas linhas no tamanho da cantada era
+  cortada no meio da palavra. Agora ela encolhe até caber (até 45% do tamanho; `escala_que_cabe` em `ui/letra_cheia.rs`),
+  também no modo de escolher as linhas do cartão. Conferido na cópia com a letra inventada, em 100% e 180%.

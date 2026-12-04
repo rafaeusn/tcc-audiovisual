@@ -19,6 +19,7 @@ mod descanso;
 mod detalhes;
 mod diagnostico;
 mod diario;
+mod editor_da_letra;
 mod escuta;
 mod espacos;
 mod etiquetador;

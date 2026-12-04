@@ -149,6 +149,40 @@ pub fn ler_lrc(texto: &str) -> Vec<Linha> {
     linhas
 }
 
+/// "mm:ss.cc", o tempo como o LRC escreve.
+fn marca_de_tempo(t: f64) -> String {
+    let cs = (t.max(0.0) * 100.0).round() as u64;
+    format!("{:02}:{:02}.{:02}", cs / 6000, cs / 100 % 60, cs % 100)
+}
+
+/// Escreve a letra em LRC, uma linha por tempo. Com `com_palavras`, cada palavra marcada leva o tempo dela antes
+/// (`<mm:ss.cc>`), como [`ler_lrc`] lê.
+pub fn escrever_lrc(linhas: &[Linha], com_palavras: bool) -> String {
+    let mut saida = String::new();
+    for l in linhas {
+        saida.push('[');
+        saida.push_str(&marca_de_tempo(l.t));
+        saida.push(']');
+        let mut marcas = if com_palavras { l.palavras.iter().peekable() } else { [].iter().peekable() };
+        for (i, c) in l.texto.chars().enumerate() {
+            while let Some(p) = marcas.next_if(|p| p.letra <= i) {
+                saida.push_str(&format!("<{}>", marca_de_tempo(p.t)));
+            }
+            saida.push(c);
+        }
+        for p in marcas {
+            saida.push_str(&format!("<{}>", marca_de_tempo(p.t)));
+        }
+        saida.push('\n');
+    }
+    saida
+}
+
+/// Só o texto da letra, uma linha embaixo da outra.
+pub fn texto_simples(linhas: &[Linha]) -> String {
+    linhas.iter().map(|l| l.texto.as_str()).collect::<Vec<_>>().join("\n")
+}
+
 /// A linha que vale no instante `t`: a última que já começou. `None` antes da primeira.
 pub fn linha_em(linhas: &[Linha], t: f64) -> Option<usize> {
     linhas.partition_point(|l| l.t <= t).checked_sub(1)
@@ -188,6 +222,27 @@ pub fn cantado(linhas: &[Linha], i: usize, t: f64) -> f32 {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn lrc_escrito_volta_igual() {
+        let original = ler_lrc(
+            "[00:05.00]<00:05.00>primeira <00:05.80>linha\n[00:12.34]sem marcas\n[01:02.50]<01:02.50>três <01:03.10>açaí",
+        );
+        let escrito = escrever_lrc(&original, true);
+        assert_eq!(ler_lrc(&escrito), original, "lido de novo, é o mesmo: {escrito}");
+    }
+
+    #[test]
+    fn lrc_por_linha_sem_palavras() {
+        let linhas = ler_lrc("[00:05.00]<00:05.00>primeira <00:05.80>linha\n[01:02.555]outra");
+        assert_eq!(escrever_lrc(&linhas, false), "[00:05.00]primeira linha\n[01:02.56]outra\n");
+    }
+
+    #[test]
+    fn texto_simples_sem_tempos() {
+        let linhas = ler_lrc("[00:05.00]<00:05.00>primeira <00:05.80>linha\n[00:09.00]\n[00:12.00]outra");
+        assert_eq!(texto_simples(&linhas), "primeira linha\n\noutra");
+    }
 
     #[test]
     fn le_tempos_e_ordena() {

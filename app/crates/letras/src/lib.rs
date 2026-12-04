@@ -21,7 +21,7 @@ pub mod ttml;
 
 pub use fontes::{Achada, Cadeia, Fonte, Respondeu, achada_do_formato};
 pub use genius::Significado;
-pub use lrc::{Linha, Palavra, cantado, ler_lrc, linha_em};
-pub use lrclib::{Cliente, Pedido, Registro, escolher};
+pub use lrc::{Linha, Palavra, cantado, escrever_lrc, ler_lrc, linha_em, texto_simples};
+pub use lrclib::{Cliente, Pedido, Publicacao, Registro, escolher, resolver_desafio};
 pub use texto::{chave, limpar, normalizar};
 pub use traducao::{Traducao, romanizar};

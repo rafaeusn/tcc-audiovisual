@@ -82,7 +82,7 @@ mais recente das outras e nunca espera por elas.
   a tradução embaixo, a fonte e o acerto de sincronia no rodapé. O topo arrasta a janela; Esc fecha.
   **Estilos** (Configurações › Letras › Estilo da letra em tela cheia): Destaque (o padrão, muito grande), Brilho (uma luz
   clara atrás da linha cantada), Foco (as linhas apagam e diminuem com a distância), Simples (como o resto do app; as outras
-  só apagam), Cartaz (a fonte condensada e pesada dos títulos) e Calma (pequena e quieta). **Tamanho da letra** de 60% a 180%.
+  só apagam), Cartaz (a fonte condensada e pesada dos títulos) e Calma (pequena e quieta). **Tamanho da letra** de 60% a 180%; uma linha longa demais encolhe até caber em duas linhas.
   **Bolinha**: nas letras com o tempo de cada palavra, ela espera na palavra cantada, pula num arco e pousa quando a próxima
   começa, achatando e soltando um anel; nas pausas, pula para a primeira palavra da linha seguinte (se der tempo). Com os
   "Efeitos de animação" do Windows desligados ou o modo seguro, ela fica parada na palavra e a letra não desliza. Uma prévia
@@ -96,6 +96,17 @@ mais recente das outras e nunca espera por elas.
   O cartão tem as linhas grandes (diminuem até caber), a capa, o título, o artista e o crédito da fonte da letra, num fundo
   da cor da capa (cinza escuro sem capa); letras em japonês, coreano ou chinês usam as fontes do Windows. Tudo é feito no
   computador. Pronto, Esc, fechar a tela cheia ou trocar de música saem do modo.
+- **Editar a letra** (o lápis no topo da letra em tela cheia, "Editar letra" no menu da fonte da letra ou na aba Letra da
+  página da faixa; só com a música tocando pelo Player): a letra vira uma lista de linhas, cada uma com o tempo dela.
+  **Texto**: escreva, corrija, Enter quebra a linha, Backspace no começo junta com a de cima, "Colar a letra" troca tudo pelo
+  texto copiado. **Ritmo**: a música volta 1 s antes da linha e repete até a próxima; Espaço marca a linha no instante e passa
+  à seguinte, Enter passa sem marcar, Backspace desfaz, ← → acertam a linha em 0,05 s (Shift: 0,5 s), ↑ ↓ trocam de linha.
+  "Por palavra" marca palavra por palavra; "Atraso do toque" desconta o tempo da mão. **Guardar** (ou Ctrl S) guarda a edição
+  só neste computador, e ela vira a fonte "Sua edição" da música (no menu da fonte dá para voltar a outra). Esc com mudanças
+  pede um segundo Esc para descartar; trocar de música descarta com um aviso. **Enviar ao LRCLIB** guarda e mostra o que vai
+  (música, artista, álbum, duração, quantas linhas): só com o clique em Enviar a letra vai para o
+  [LRCLIB](https://lrclib.net), pública para qualquer app. Precisa de título, artista, álbum e duração; falta algum, o botão
+  fica apagado e diz qual.
 - **Configurações › Serviços**: a conta e por onde as músicas de cada serviço tocam, e o Soloist do Spotify (chave, ligar, parear,
   desligar, a versão em uso). Se o Soloist que o Spotify publica só fecha sozinho, o Player volta ao anterior ou oferece o do
   Spotifast, se ele estiver neste computador ("Usar esse Soloist": é copiado, e só com a assinatura do Spotify).
