@@ -32,8 +32,6 @@ impl Rolagem {
     }
 
     /// Prende a letra na linha `linha` até [`Self::soltar`].
-    // Usado pelo modo de escolher as linhas do cartão (a parte 3 da fase 4, tarefa 3), ainda não ligado.
-    #[allow(dead_code)]
     pub fn prender(&mut self, linha: f32) {
         *self = Self { presa: Some(linha), ..Self::default() };
     }

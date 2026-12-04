@@ -4,15 +4,17 @@
 use super::{icone, letra_enchendo_em, linha_da_letra, medidas};
 use crate::app::{PASSO_DA_LETRA, Player};
 use crate::bolinha;
+use crate::cartao_da_letra::{AcaoDoCartao, MAXIMO_DE_LINHAS};
 use crate::letra_estilo::{Aparencia, aparencia};
 use crate::letrista::Situacao;
 use crate::ui::medidas::px;
 use gpui::{
-    AnyElement, BorderStyle, Bounds, BoxShadow, ClickEvent, Context, Div, Font, FontWeight, Hsla, ScrollWheelEvent,
-    SharedString, TextRun, WindowControlArea, canvas, div, fill, font, hsla, linear_color_stop, linear_gradient,
-    outline, point, prelude::*, size,
+    AnyElement, App, BorderStyle, Bounds, BoxShadow, ClickEvent, Context, Div, Font, FontWeight, Hsla,
+    ScrollWheelEvent, SharedString, TextRun, WeakEntity, Window, WindowControlArea, canvas, div, fill, font, hsla,
+    linear_color_stop, linear_gradient, outline, point, prelude::*, size,
 };
 use nucleo::Comando;
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 /// Sobre o visual o texto é sempre claro: o fundo dele é escuro em qualquer tema.
@@ -74,6 +76,14 @@ impl Player {
             .gap(px(12.0))
             .child(div().absolute().top_0().left_0().size_full().window_control_area(WindowControlArea::Drag))
             .child(nome)
+            .when(self.cartao.is_none(), |d| {
+                d.child(botao("letra-cheia-compartilhar", "icones/compartilhar.svg", "Compartilhar a letra").on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.compartilhar_letra();
+                        cx.notify();
+                    }),
+                ))
+            })
             .child(botao("letra-cheia-buscar", "icones/search.svg", "Buscar outra letra").on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.abrir_busca_de_letra();
@@ -86,6 +96,7 @@ impl Player {
 
         let meio_h = (h - 72.0 - 64.0).max(120.0);
         let (corpo, rodape) = self.corpo_da_letra_cheia(w - 2.0 * margem, meio_h, cx);
+        let rodape = if self.cartao.is_some() { self.rodape_do_cartao(w < 760.0, cx) } else { rodape };
 
         div()
             .absolute()
@@ -152,7 +163,9 @@ impl Player {
             (false, Some((t, d))) => Some((((t / d).clamp(0.0, 1.0) * n as f64) as usize).min(n - 1)),
             (_, None) => None,
         };
-        let destaque = letra.sincronizada && tempo.is_some();
+        // Escolhendo as linhas do cartão, a letra fica parada e sem o karaokê.
+        let escolhendo = self.cartao.as_ref().map(|e| &e.linhas);
+        let destaque = letra.sincronizada && tempo.is_some() && escolhendo.is_none();
         // A pessoa pode rolar para ler para trás: a letra fica lá alguns segundos e volta à linha cantada.
         let cantada = atual.map_or(-0.8, |i| i as f32);
         let alvo = self.rolagem_letra.alvo(cantada, Instant::now()).clamp(-0.8, (n.max(1) - 1) as f32);
@@ -176,7 +189,8 @@ impl Player {
             base,
             bolinha: self.ajustes.letra_bolinha,
             reduzido,
-            com_extras: true,
+            com_extras: escolhendo.is_none(),
+            escolha: escolhendo.map(|linhas| Escolhendo { linhas, jogador: cx.weak_entity() }),
         });
         let caixa = div().id("letra-cheia-linhas").size_full().child(caixa).on_scroll_wheel(cx.listener(
             |this, ev: &ScrollWheelEvent, _, cx| {
@@ -283,6 +297,14 @@ pub(crate) struct DesenhoDaLetra<'a> {
     pub reduzido: bool,
     /// Mostrar a tradução ou as letras latinas embaixo de cada linha.
     pub com_extras: bool,
+    /// Escolhendo as linhas do cartão: cada linha vira um botão.
+    pub escolha: Option<Escolhendo<'a>>,
+}
+
+/// As linhas marcadas para o cartão e quem recebe o clique numa linha.
+pub(crate) struct Escolhendo<'a> {
+    pub linhas: &'a BTreeSet<usize>,
+    pub jogador: WeakEntity<Player>,
 }
 
 /// O começo (em bytes) e o fim sem os espaços (em bytes) de cada palavra marcada na linha.
@@ -309,25 +331,40 @@ impl Player {
         let (fonte_atual, fonte_vizinha) = (fonte_de(0.0), fonte_de(1.0));
         let extras = d.com_extras && self.letra_tem_extras();
         let banda = |fonte: f32| fonte * 1.18 * 2.0 + if extras { fonte * 0.62 * 1.3 + 6.0 } else { 0.0 } + 20.0;
-        let (faixa_atual, faixa_vizinha) = (banda(fonte_atual), banda(fonte_vizinha));
+        // Escolhendo as linhas do cartão, todas ficam do mesmo tamanho, menores, para caberem mais à vista.
+        let fonte_da_escolha = (fonte_vizinha * 0.75).max(18.0);
+        let (faixa_atual, faixa_vizinha) = if d.escolha.is_some() {
+            (banda(fonte_da_escolha), banda(fonte_da_escolha))
+        } else {
+            (banda(fonte_atual), banda(fonte_vizinha))
+        };
         let meio = altura * 0.4;
         let mut caixa = div().relative().w(px(largura)).h(px(altura)).overflow_hidden();
         let primeira = (pos.floor() as i64 - 4).max(0) as usize;
         for k in primeira..(primeira + 11).min(n) {
             let dist = k as f32 - pos;
             let longe = dist.abs();
-            let alfa = ap.alfa(longe);
-            if alfa <= 0.01 {
-                continue;
-            }
+            let marcada = d.escolha.as_ref().is_some_and(|e| e.linhas.contains(&k));
             let perto = longe.min(1.0);
             let faixa = faixa_atual + (faixa_vizinha - faixa_atual) * perto;
-            let fonte = fonte_de(longe);
+            let fonte = if d.escolha.is_some() { fonte_da_escolha } else { fonte_de(longe) };
             let y = if longe <= 1.0 {
                 dist * (faixa_atual + faixa_vizinha) / 2.0
             } else {
                 dist.signum() * ((faixa_atual + faixa_vizinha) / 2.0 + (longe - 1.0) * faixa_vizinha)
             };
+            // Escolhendo, todas as linhas à vista ficam legíveis (as marcadas, fortes); as cortadas na borda esmaecem.
+            let alfa = match &d.escolha {
+                Some(_) => {
+                    let topo = meio + y - faixa / 2.0;
+                    let visivel = (((topo + faixa).min(altura) - topo.max(0.0)) / faixa).clamp(0.0, 1.0);
+                    (if marcada { 1.0 } else { 0.6 }) * visivel * visivel
+                }
+                None => ap.alfa(longe),
+            };
+            if alfa <= 0.01 {
+                continue;
+            }
             let principal = div()
                 .w_full()
                 .font_family(ap.familia)
@@ -358,6 +395,36 @@ impl Player {
                 .w_full()
                 .child(principal)
                 .when(com_bolinha, |w| w.child(self.desenho_da_bolinha(linhas, k, t, fonte, ap, d.reduzido)));
+            // Escolhendo, a linha (com texto) vira um botão: o fundo claro e o ✓ em volta do texto quando marcada.
+            let principal = match &d.escolha {
+                Some(e) if !linhas[k].texto.trim().is_empty() => {
+                    let jogador = e.jogador.clone();
+                    principal
+                        .px(px(16.0))
+                        .py(px(8.0))
+                        .rounded(px(medidas::RAIO_CARTAO))
+                        .when(marcada, |l| {
+                            l.pr(px(52.0)).bg(branco(0.14 * alfa)).child(
+                                div().absolute().top_0().bottom_0().right(px(16.0)).flex().items_center().child(icone(
+                                    "icones/check.svg",
+                                    medidas::ICONE_LINHA,
+                                    branco(0.95 * alfa),
+                                )),
+                            )
+                        })
+                        .id(("cartao-linha", k))
+                        .cursor_pointer()
+                        .hover(|l| l.bg(branco(if marcada { 0.18 } else { 0.07 })))
+                        .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                            let _ = jogador.update(cx, |this, cx| {
+                                this.alternar_linha_do_cartao(k);
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element()
+                }
+                _ => principal.into_any_element(),
+            };
             let extra = if extras { self.extra_da_linha(k, &linhas[k].texto) } else { None }.map(|e| {
                 div()
                     .w_full()
@@ -392,6 +459,100 @@ impl Player {
             caixa = caixa.child(linha);
         }
         caixa
+    }
+
+    /// O rodapé enquanto escolhe as linhas do cartão: quantas, o formato e as ações.
+    fn rodape_do_cartao(&self, estreita: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(escolha) = self.cartao.as_ref() else { return Vec::new() };
+        let n = escolha.linhas.len();
+        let ocupado = self.fazendo_cartao;
+        let quantas = match n {
+            0 => "Clique nas linhas para escolher".to_string(),
+            1 => format!("1 de {MAXIMO_DE_LINHAS} linhas"),
+            n => format!("{n} de {MAXIMO_DE_LINHAS} linhas"),
+        };
+        let formato = |id: &'static str, rotulo: &'static str, f: cartao::Formato| {
+            let ativo = escolha.formato == f;
+            medidas::apoio()
+                .id(id)
+                .h(px(36.0))
+                .px(px(14.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .rounded(px(medidas::PILULA))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .when(ativo, |d| d.bg(branco(0.9)).text_color(hsla(0.0, 0.0, 0.0, 0.9)))
+                .when(!ativo, |d| d.text_color(branco(0.75)).hover(|s| s.bg(branco(0.12))))
+                .child(rotulo)
+                .occlude()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(e) = this.cartao.as_mut() {
+                        e.formato = f;
+                    }
+                    cx.notify();
+                }))
+        };
+        let acao = |id: &'static str, caminho: &'static str, rotulo: &'static str, principal: bool, pode: bool| {
+            medidas::apoio()
+                .id(id)
+                .h(px(40.0))
+                .when(estreita, |d| d.w(px(40.0)).justify_center())
+                .when(!estreita, |d| d.px(px(16.0)))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(medidas::PILULA))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(principal, |d| d.bg(branco(if pode { 0.92 } else { 0.4 })).text_color(hsla(0.0, 0.0, 0.0, 0.9)))
+                .when(!principal, |d| d.bg(branco(0.1)).text_color(branco(if pode { 0.92 } else { 0.45 })))
+                .when(pode, |d| d.cursor_pointer().hover(|s| s.opacity(0.85)))
+                .child(icone(
+                    caminho,
+                    medidas::ICONE_LINHA,
+                    if principal { hsla(0.0, 0.0, 0.0, 0.85) } else { branco(if pode { 0.92 } else { 0.45 }) },
+                ))
+                .when(!estreita, |d| d.child(rotulo))
+                .child(self.marca(id))
+                .occlude()
+                .on_hover(self.ao_pairar(id, None, rotulo, cx))
+        };
+        vec![
+            medidas::apoio()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_color(branco(0.7))
+                .child(super::linha(if ocupado { "Fazendo a imagem...".to_string() } else { quantas }))
+                .into_any_element(),
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(4.0))
+                .p(px(2.0))
+                .rounded(px(medidas::PILULA))
+                .bg(branco(0.08))
+                .child(formato("cartao-quadrado", "Quadrado", cartao::Formato::Quadrado))
+                .child(formato("cartao-story", "Story", cartao::Formato::Story))
+                .into_any_element(),
+            acao("cartao-copiar", "icones/copiar.svg", "Copiar imagem", true, n > 0 && !ocupado)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fazer_cartao(AcaoDoCartao::Copiar, cx)))
+                .into_any_element(),
+            acao("cartao-salvar", "icones/salvar.svg", "Salvar imagem", false, n > 0 && !ocupado)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if this.cartao.as_ref().is_some_and(|e| !e.linhas.is_empty()) && !this.fazendo_cartao {
+                        this.salvar_cartao(cx);
+                    }
+                }))
+                .into_any_element(),
+            acao("cartao-pronto", "icones/check.svg", "Pronto (Esc)", false, true)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.sair_do_cartao();
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ]
     }
 
     /// O `canvas` da bolinha, do tamanho da linha cantada: mede onde cada palavra ficou (com a quebra de linha na largura

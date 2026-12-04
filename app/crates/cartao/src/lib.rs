@@ -78,7 +78,9 @@ pub struct Fontes {
 impl Fontes {
     pub fn novas(principais: Vec<Vec<u8>>, sistema: bool) -> Self {
         let mut banco = usvg::fontdb::Database::new();
-        let principal = principais.first().cloned().unwrap_or_default();
+        // A que mede é a Instrument Sans negrito, venham as fontes em que ordem vierem.
+        let principal =
+            principais.iter().find(|f| e_a_principal(f)).or(principais.first()).cloned().unwrap_or_default();
         for f in principais {
             banco.load_font_data(f);
         }
@@ -103,6 +105,16 @@ impl Fontes {
             })
             .sum()
     }
+}
+
+/// A fonte é a Instrument Sans negrito (a das linhas do cartão)?
+fn e_a_principal(dados: &[u8]) -> bool {
+    let Ok(face) = ttf_parser::Face::parse(dados, 0) else { return false };
+    let familia = face
+        .names()
+        .into_iter()
+        .any(|n| n.name_id == ttf_parser::name_id::FAMILY && n.to_string().is_some_and(|nome| nome == FAMILIA));
+    familia && face.weight() == ttf_parser::Weight::Bold
 }
 
 /// A luminância relativa (WCAG) de uma cor.
@@ -330,6 +342,19 @@ mod testes {
             capa: None,
             formato,
         }
+    }
+
+    #[test]
+    fn a_negrito_mede_em_qualquer_ordem() {
+        let outras = [
+            include_bytes!("../../../recursos/fontes/Doto-ExtraBold.ttf").to_vec(),
+            include_bytes!("../../../recursos/fontes/InstrumentSans-Medium.ttf").to_vec(),
+            include_bytes!("../../../recursos/fontes/InstrumentSans-Titulo.ttf").to_vec(),
+        ];
+        let mut todas = outras.to_vec();
+        todas.push(FONTE.to_vec());
+        assert_eq!(Fontes::novas(todas, false).principal, FONTE, "a negrito, mesmo sendo a última");
+        assert_eq!(Fontes::novas(outras.to_vec(), false).principal, outras[0], "sem ela, a primeira");
     }
 
     #[test]

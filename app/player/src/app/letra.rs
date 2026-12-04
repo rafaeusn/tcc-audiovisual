@@ -183,6 +183,10 @@ impl Player {
     /// Pede a letra da faixa atual quando o módulo Letra está no painel ou a letra está à vista. Sem o módulo na Loja, nada vai
     /// para a rede.
     pub(super) fn atualizar_letra(&mut self, dt: f32) {
+        // Fechar a tela cheia ou trocar de música encerra a escolha das linhas do cartão.
+        if self.cartao.as_ref().is_some_and(|e| !self.letra_cheia || e.chave != self.letra.chave) {
+            self.sair_do_cartao();
+        }
         let versao = self.letrista.versao();
         if versao != self.versao_letra {
             self.versao_letra = versao;
@@ -367,6 +371,143 @@ pub(crate) fn fontes_do_provedor(
         v.push((Fonte::Legendas, s.to_string(), i.to_string()));
     }
     v
+}
+
+/// As fontes do cartão: carregadas uma vez, na thread que desenha o primeiro.
+static FONTES_DO_CARTAO: std::sync::OnceLock<cartao::Fontes> = std::sync::OnceLock::new();
+
+impl Player {
+    /// Abre a letra em tela cheia no modo de escolher as linhas do cartão, com a linha cantada já marcada.
+    pub(crate) fn compartilhar_letra(&mut self) {
+        let desta_faixa = self.chave_letra.as_deref() == Some(self.letra.chave.as_str());
+        let letrista::Situacao::Achou(letra) = &self.letra.situacao else {
+            self.avisar("Esta música está sem letra para compartilhar");
+            return;
+        };
+        if !desta_faixa || letra.linhas.iter().all(|l| l.texto.trim().is_empty()) {
+            self.avisar("Esta música está sem letra para compartilhar");
+            return;
+        }
+        let atual = match (letra.sincronizada, self.tempo_da_letra()) {
+            (true, Some((t, _))) => letras::linha_em(&letra.linhas, t),
+            _ => None,
+        };
+        let mut escolha = crate::cartao_da_letra::Escolha::nova(self.letra.chave.clone());
+        if let Some(i) = atual.filter(|&i| !letra.linhas[i].texto.trim().is_empty()) {
+            escolha.alternar(i);
+        }
+        self.cartao = Some(escolha);
+        // A letra para onde está: a pessoa escolhe sem a música levar as linhas embora (a rodinha ainda rola).
+        self.rolagem_letra.prender(atual.map_or(0.0, |i| i as f32));
+        self.letra_cheia = true;
+        self.paleta = None;
+        self.edicao = false;
+    }
+
+    pub(crate) fn sair_do_cartao(&mut self) {
+        self.cartao = None;
+        self.rolagem_letra.soltar();
+    }
+
+    pub(crate) fn alternar_linha_do_cartao(&mut self, i: usize) {
+        let Some(escolha) = self.cartao.as_mut() else { return };
+        if !escolha.alternar(i) {
+            self.avisar(format!("Cabem até {} linhas", crate::cartao_da_letra::MAXIMO_DE_LINHAS));
+        }
+    }
+
+    /// O que vai no cartão: as linhas escolhidas, a música, o crédito da fonte e a capa.
+    fn pedido_do_cartao(&self) -> Option<cartao::Pedido> {
+        let escolha = self.cartao.as_ref()?;
+        let letrista::Situacao::Achou(letra) = &self.letra.situacao else { return None };
+        let linhas = escolha.textos(&letra.linhas);
+        let faixa = self.midia.faixa.as_ref()?;
+        (!linhas.is_empty()).then(|| cartao::Pedido {
+            linhas,
+            titulo: faixa.titulo.clone(),
+            artista: faixa.artista.clone(),
+            credito: format!("Letra: {}", letra.fonte.as_deref().unwrap_or("LRCLIB")),
+            capa: self.midia.capa.as_deref().and_then(crate::cartao_da_letra::capa_do_cartao),
+            formato: escolha.formato,
+        })
+    }
+
+    /// "Salvar imagem": a janela de salvar do Windows, na pasta Imagens, com o nome da música.
+    pub(crate) fn salvar_cartao(&mut self, cx: &mut Context<Self>) {
+        let Some(faixa) = self.midia.faixa.as_ref() else { return };
+        let nome = crate::cartao_da_letra::nome_do_arquivo(&faixa.titulo, &faixa.artista);
+        // Para testar sem a janela do Windows: `TCCPLAYER_CARTAO_EM=<pasta>` grava direto nela.
+        if let Some(pasta) = std::env::var_os("TCCPLAYER_CARTAO_EM") {
+            let caminho = std::path::PathBuf::from(pasta).join(nome);
+            self.fazer_cartao(crate::cartao_da_letra::AcaoDoCartao::Salvar(caminho), cx);
+            return;
+        }
+        let casa = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default();
+        let imagens = casa.join("Pictures");
+        let pasta = if imagens.is_dir() { imagens } else { casa };
+        let escolha = cx.prompt_for_new_path(&pasta, Some(&nome));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(caminho))) = escolha.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.fazer_cartao(crate::cartao_da_letra::AcaoDoCartao::Salvar(caminho), cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Desenha o cartão numa thread e, pronto, copia a imagem ou grava o arquivo.
+    pub(crate) fn fazer_cartao(&mut self, acao: crate::cartao_da_letra::AcaoDoCartao, cx: &mut Context<Self>) {
+        use crate::cartao_da_letra::AcaoDoCartao;
+        if self.fazendo_cartao {
+            return;
+        }
+        let Some(pedido) = self.pedido_do_cartao() else {
+            self.avisar("Clique nas linhas da letra para escolher");
+            cx.notify();
+            return;
+        };
+        self.fazendo_cartao = true;
+        cx.notify();
+        let desenho = cx.background_spawn(async move {
+            let fontes = FONTES_DO_CARTAO.get_or_init(|| {
+                cartao::Fontes::novas(crate::recursos::fontes().into_iter().map(<[u8]>::to_vec).collect(), true)
+            });
+            let png = cartao::desenhar(&pedido, fontes)?;
+            if let AcaoDoCartao::Salvar(caminho) = &acao {
+                std::fs::write(caminho, &png).map_err(|e| format!("não foi possível gravar: {e}"))?;
+            }
+            Ok::<_, String>((png, acao))
+        });
+        cx.spawn(async move |this, cx| {
+            let feito = desenho.await;
+            let _ = this.update(cx, |this, cx| {
+                this.fazendo_cartao = false;
+                match feito {
+                    Ok((png, AcaoDoCartao::Copiar)) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(
+                            gpui::ImageFormat::Png,
+                            png,
+                        )));
+                        this.avisar("Imagem copiada");
+                    }
+                    Ok((_, AcaoDoCartao::Salvar(caminho))) => {
+                        let pasta = caminho
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .map_or_else(|| caminho.display().to_string(), |p| p.to_string_lossy().into_owned());
+                        this.avisar(format!("Imagem salva em {pasta}"));
+                    }
+                    Err(e) => {
+                        log::warn!("cartão da letra: {e}");
+                        this.avisar("Não foi possível fazer a imagem");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 #[cfg(test)]

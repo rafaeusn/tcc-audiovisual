@@ -332,6 +332,12 @@ impl Player {
                     cx.notify();
                 }),
             ))
+            .child(pilula("faixa-compartilhar", "icones/compartilhar.svg", "Compartilhar", false).on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.compartilhar_letra();
+                    cx.notify();
+                }),
+            ))
             // Os significados do Genius: o que a comunidade diz de cada trecho.
             .child(pilula("faixa-significados", "icones/info.svg", "Significados", self.ver_significados).on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| {

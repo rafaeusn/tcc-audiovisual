@@ -1,9 +1,7 @@
-//! Escolher as linhas da letra para o cartão de compartilhar (até 12), e o nome do arquivo. Só a lógica.
-
-// A tela que usa isto (a parte 3 da fase 4, tarefa 3) ainda não está ligada.
-#![allow(dead_code)]
+//! Escolher as linhas da letra para o cartão de compartilhar (até 12), o nome do arquivo e a capa. Só a lógica.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 /// Quantas linhas cabem num cartão.
 pub const MAXIMO_DE_LINHAS: usize = 12;
@@ -45,6 +43,32 @@ impl Escolha {
     }
 }
 
+/// O que fazer com o cartão pronto.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AcaoDoCartao {
+    Copiar,
+    Salvar(PathBuf),
+}
+
+/// A capa da música (BGRA, como o Windows a entrega) em RGBA e quadrada, para o cartão. A de um vídeo fica com o quadrado
+/// do meio.
+pub fn capa_do_cartao(capa: &sessao::Capa) -> Option<cartao::Capa> {
+    let (l, a) = (capa.largura as usize, capa.altura as usize);
+    if l == 0 || a == 0 || capa.bgra.len() < l * a * 4 {
+        return None;
+    }
+    let (x, y, lado) = crate::capas::recorte_quadrado(capa.largura, capa.altura)
+        .map_or((0, 0, (l, a)), |(x, y, lado)| (x as usize, y as usize, (lado as usize, lado as usize)));
+    let mut rgba = Vec::with_capacity(lado.0 * lado.1 * 4);
+    for linha in y..y + lado.1 {
+        let comeco = (linha * l + x) * 4;
+        for p in capa.bgra[comeco..comeco + lado.0 * 4].as_chunks::<4>().0 {
+            rgba.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+        }
+    }
+    Some(cartao::Capa { largura: lado.0 as u32, altura: lado.1 as u32, rgba })
+}
+
 /// "Artista - Título (letra).png", sem os caracteres que o Windows não aceita num nome de arquivo.
 pub fn nome_do_arquivo(titulo: &str, artista: &str) -> String {
     let limpo = |t: &str| {
@@ -58,6 +82,7 @@ pub fn nome_do_arquivo(titulo: &str, artista: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod testes {
     use super::*;
 
@@ -85,6 +110,19 @@ mod testes {
             e.alternar(i);
         }
         assert_eq!(e.textos(&linhas), vec!["um", "três", "cinco"], "na ordem da letra, sem a vazia");
+    }
+
+    #[test]
+    fn capa_em_rgba_e_quadrada() {
+        // 4 × 2: à esquerda azul, à direita vermelho (em BGRA); o quadrado do meio pega as colunas 1 e 2.
+        let azul = [255, 0, 0, 255];
+        let vermelho = [0, 0, 255, 255];
+        let bgra: Vec<u8> = (0..2).flat_map(|_| [azul, azul, vermelho, vermelho]).flatten().collect();
+        let capa = capa_do_cartao(&sessao::Capa { largura: 4, altura: 2, bgra }).expect("capa");
+        assert_eq!((capa.largura, capa.altura), (2, 2));
+        assert_eq!(&capa.rgba[..4], &[0, 0, 255, 255], "azul em RGBA");
+        assert_eq!(&capa.rgba[4..8], &[255, 0, 0, 255], "vermelho em RGBA");
+        assert!(capa_do_cartao(&sessao::Capa { largura: 4, altura: 4, bgra: vec![0; 8] }).is_none(), "curta demais");
     }
 
     #[test]

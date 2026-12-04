@@ -88,6 +88,14 @@ mais recente das outras e nunca espera por elas.
   "Efeitos de animação" do Windows desligados ou o modo seguro, ela fica parada na palavra e a letra não desliza. Uma prévia
   nas Configurações mostra o estilo escolhido, com três linhas inventadas. A **rodinha** rola a letra para ler para trás; ela
   volta à linha cantada 4 s depois.
+- **Compartilhar a letra** (o botão de compartilhar no rodapé do módulo Letra, no topo da letra em tela cheia, ou
+  "Compartilhar" na aba Letra da página da faixa): a letra em tela cheia entra no modo de escolher, com a linha cantada já
+  marcada. Clique nas linhas para marcar ou desmarcar (até 12); a letra fica parada (a rodinha ainda rola). No rodapé,
+  Quadrado (1080 × 1080) ou Story (1080 × 1920), **Copiar imagem** (vai para a área de transferência, para colar numa
+  conversa) e **Salvar imagem** (a janela de salvar do Windows, na pasta Imagens, com o nome "Artista - Título (letra).png").
+  O cartão tem as linhas grandes (diminuem até caber), a capa, o título, o artista e o crédito da fonte da letra, num fundo
+  da cor da capa (cinza escuro sem capa); letras em japonês, coreano ou chinês usam as fontes do Windows. Tudo é feito no
+  computador. Pronto, Esc, fechar a tela cheia ou trocar de música saem do modo.
 - **Configurações › Serviços**: a conta e por onde as músicas de cada serviço tocam, e o Soloist do Spotify (chave, ligar, parear,
   desligar, a versão em uso). Se o Soloist que o Spotify publica só fecha sozinho, o Player volta ao anterior ou oferece o do
   Spotifast, se ele estiver neste computador ("Usar esse Soloist": é copiado, e só com a assinatura do Spotify).

@@ -246,6 +246,26 @@ impl Player {
                         this.executar(Comando::LetraTelaCheia, window, cx)
                     })),
             )
+            // Escolher linhas e fazer a imagem para compartilhar (abre a tela cheia no modo de escolher).
+            .child(
+                div()
+                    .id("letra-compartilhar")
+                    .size(px(28.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(medidas::PILULA))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c.hover))
+                    .child(icone("icones/compartilhar.svg", medidas::ICONE_LINHA, c.texto_2))
+                    .child(self.marca("letra-compartilhar"))
+                    .on_hover(self.ao_pairar("letra-compartilhar", None, "Compartilhar a letra", cx))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.compartilhar_letra();
+                        cx.notify();
+                    })),
+            )
             // A letra é de outra música? Dá para procurar a certa.
             .child(
                 div()

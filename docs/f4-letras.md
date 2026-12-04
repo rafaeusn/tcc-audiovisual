@@ -103,3 +103,22 @@ Plano em [`superpowers/plans/2026-12-02-fase4-parte2-estilos-e-bolinha.md`](supe
 - Não conferido: os outros quatro estilos na tela cheia, 60% e 180%, a rodinha, o pulo entre linhas visto na tela e a Ilha
   (que continua com a letra dela, sem estilo nem bolinha). Os movimentos mais elaborados entre linhas (bumerangue, laço,
   mergulho, ricochete) ficaram para depois.
+
+## Fase 4 do plano v3, parte 3: o cartão para compartilhar (04/12/2026)
+
+Plano em [`superpowers/plans/2026-12-02-fase4-parte3-cartao.md`](superpowers/plans/2026-12-02-fase4-parte3-cartao.md).
+
+| Parte | Onde |
+| --- | --- |
+| O cartão como SVG, desenhado pelo `resvg` sem janela: quadrado ou story, as linhas quebradas pela largura (palavra sem espaço partida por letra), de 64 px até 20 px para caber, a capa, o título, o artista e o crédito; o fundo na cor média da capa escurecida até o texto ler com 4,5:1 (cinza escuro sem capa); as fontes do app (a Instrument Sans negrito mede o texto, achada pelo nome e pelo peso) e as do Windows de reserva | crate `cartao` (`desenhar`, `cores`, `quebrar`, `Fontes::novas`); amostra: `cargo run -p cartao --example amostra -- <pasta>` |
+| A escolha (até 12, na ordem da letra, sem as vazias), o nome do arquivo e a capa do Windows (BGRA) em RGBA e quadrada | `player/src/cartao_da_letra.rs` (`Escolha`, `nome_do_arquivo`, `capa_do_cartao`, `AcaoDoCartao`) |
+| Abrir o modo (com a linha cantada marcada e a letra presa), sair dele (Esc, Pronto, fechar a tela cheia, outra música), copiar e salvar; o desenho numa thread, com as fontes carregadas uma vez | `app/letra.rs` (`compartilhar_letra`, `sair_do_cartao`, `fazer_cartao`, `salvar_cartao`), `Rolagem::prender` |
+| As linhas como botões (fundo claro e ✓ nas marcadas, todas do mesmo tamanho, as cortadas na borda esmaecidas) e o rodapé (quantas, Quadrado e Story, Copiar, Salvar, Pronto; só ícones em janela estreita) | `ui/letra_cheia.rs` (`Escolhendo`, `rodape_do_cartao`) |
+
+- Para testar sem a janela de salvar do Windows: `TCCPLAYER_CARTAO_EM=<pasta>` faz "Salvar imagem" gravar direto nela.
+- Conferido numa cópia muda, com uma música inventada (um WAV com título, artista e capa) e uma letra inventada posta no banco
+  de teste: entrar pelo módulo e pelo topo da tela cheia, marcar quatro linhas (uma longa, uma em japonês), trocar o formato,
+  salvar o quadrado e o story (as imagens conferidas: a capa, a cor, a quebra, o japonês, o crédito), Esc e fechar a tela cheia
+  saindo do modo, e o rodapé só de ícones em 700 × 560.
+- Não conferido: "Copiar imagem" colando de verdade em outro app (a área de transferência do Rafael não foi tocada), a janela
+  de salvar do Windows, uma música sem capa na tela (só o teste do crate) e o modo saindo ao trocar de música.

@@ -533,6 +533,7 @@ impl Player {
                 bolinha: self.ajustes.letra_bolinha,
                 reduzido,
                 com_extras: false,
+                escolha: None,
             }))
     }
 

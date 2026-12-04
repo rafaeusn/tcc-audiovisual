@@ -421,6 +421,10 @@ pub struct Player {
     pub(crate) letra_pela_ilha: bool,
     /// A letra em tela cheia, sobre o visual.
     pub(crate) letra_cheia: bool,
+    /// Escolhendo as linhas da letra para o cartão de compartilhar (na letra em tela cheia).
+    pub(crate) cartao: Option<crate::cartao_da_letra::Escolha>,
+    /// Um cartão está sendo desenhado (os botões esperam).
+    pub(crate) fazendo_cartao: bool,
     /// O tema e a skin vistos por último, e até quando o tom do dock troca rápido depois de uma mudança.
     estilo_visto: (Tema, bool),
     troca_de_estilo_ate: Instant,
@@ -617,6 +621,8 @@ impl Player {
             abrindo_ilha: false,
             letra_pela_ilha: false,
             letra_cheia: false,
+            cartao: None,
+            fazendo_cartao: false,
             traducao: letrista::EstadoDaTraducao::default(),
             significados: letrista::Significados::default(),
             ver_significados: false,
@@ -1026,6 +1032,8 @@ impl Player {
                     self.paleta = None;
                 } else if self.ficha.is_some() {
                     self.fechar_ficha();
+                } else if self.cartao.is_some() {
+                    self.sair_do_cartao();
                 } else if self.letra_cheia {
                     self.letra_cheia = false;
                 } else if self.expandido {

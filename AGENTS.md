@@ -65,7 +65,7 @@ Dentro de `app/`:
 ```bash
 cargo run -p player                      # abre o app (debug)
 cargo build --release -p player          # release (D:/Rust/target/release/player.exe)
-cargo test --workspace                   # 708 testes em 02/12/2026 (fora os 3 do `visual --test desenho`), todos passando
+cargo test --workspace                   # 719 testes em 04/12/2026 (fora os 3 do `visual --test desenho`), todos passando
 cargo clippy --workspace --all-targets   # tem que sair sem aviso
 cargo fmt --all
 cargo deny check licenses sources        # licenças e fontes (app/deny.toml)
@@ -97,6 +97,7 @@ cargo deny check licenses sources        # licenças e fontes (app/deny.toml)
   - `TCCPLAYER_ILHA_DIAGNOSTICO=1`: registra, quadro a quadro durante as transições da Ilha, as medidas da forma, a
     posição do conteúdo depois do layout (`LAYOUT`), as trocas de região (`REGIAO`) e os movimentos da janela
     (`MOVER`), com o prefixo `ilha-diag` no `player.log`.
+  - `TCCPLAYER_CARTAO_EM=<pasta>`: "Salvar imagem" do cartão da letra grava direto nessa pasta, sem a janela do Windows.
 - Teste manual da captura por app: `cargo run -p audio --example ouvir_app -- opera.exe spotify.exe`.
 - Registro: `<pasta de dados>/registros/player.log`. A pasta de dados padrão é `%APPDATA%\TccPlayer`.
 
@@ -123,6 +124,7 @@ cargo deny check licenses sources        # licenças e fontes (app/deny.toml)
 | `reconhecer` | Reconhecer pelo som (fase 2, parte 3), portado do SongRec (GPL-3): a impressão digital (`assinatura.rs`: FFT de 2048 a 16 kHz, picos em 4 faixas), o formato binário com CRC e base64 (`formato.rs`), o pedido ao Shazam e a leitura da resposta (`shazam.rs`: título, artista, álbum, ISRC, capa, onde o trecho começa); `ParaDezesseis` passa o som da escuta para 16 kHz |
 | `provedores` | F1: o formato comum das faixas (`modelo.rs`), o protocolo JSON por linha com os programas dos serviços (`protocolo.rs`, descrito em `docs/f1-provedores.md`), o lado do Player (`cliente.rs`: abre o processo, pedidos com prazo de várias threads), o lado do provedor (`servidor.rs`), os instalados (`registro.rs`), o casador entre serviços (`casador.rs`) e o `provedor-exemplo` |
 | `preanalise` | Pré-análise (porte de `preview/preanalysis.js`, em `pista.rs`): batidas por programação dinâmica, o compasso (3 ou 4 tempos, `pista::metrica`) e o tempo forte, clareza do pulso, trechos por novidade, energia calibrada, drops e subida; tom (`tom.rs`); LUFS; o modo arquivo do diretor (`condutor.rs`); o alinhamento com o som ao vivo (`alinhar.rs`: ataques graves e agudos contra o fluxo da escuta, correlação, contraste e unicidade); `cache::Cache` em `analises.db` (vale enquanto tamanho, data e `VERSAO` batem) |
+| `cartao` | O cartão da letra para compartilhar (fase 4, parte 3): monta um SVG (linhas, capa, título, artista, crédito; o fundo na cor da capa com contraste de 4,5:1) e o desenha em PNG com o `resvg`, sem janela, com as fontes do app e as do Windows de reserva |
 | `biblioteca` | Varre pastas, lê etiquetas e ReplayGain (`lofty`) e guarda no acervo SQLite (`faixas` com chave `(caminho, pasta)`, `playlists`, `playlist_itens`); consultas por `Filtro` (origem, busca, álbum, artista) |
 | `player` | O app em GPUI 0.2.2: estado em `app.rs`, telas em `ui/*.rs` |
 | `provedores/spotify` | O provedor do Spotify (F6, um programa à parte, embutido; o Soloist em `soloist/`): login pelo navegador com o Client ID público do librespot (`spotify.rs`, o fluxo com PKCE em `oauth.rs`), a conta e o refresh token cifrado (`conta.rs`), quem usa a porta 8898 (`porta.rs`); os dados pelo Pathfinder com a sessão (`pathfinder.rs`, `codigos.rs`), a conversão pura (`conversao.rs`) e as páginas (`dados.rs`). Compila só com `vergen` 9.0.6 no `Cargo.lock` |
@@ -881,15 +883,20 @@ Instrument Sans Titulo). Conferido numa cópia muda: a prévia nas Configuraçõ
 cheia no Cartaz com uma letra palavra por palavra (a bolinha passando de palavra em palavra). Não conferido: os outros estilos
 na tela cheia, 60% e 180%, a rodinha e o pulo entre linhas na tela.
 
-**Fase 4, parte 3: o cartão para compartilhar (pela metade, 04/12/2026)**, plano em
-[`docs/superpowers/plans/2026-12-02-fase4-parte3-cartao.md`](docs/superpowers/plans/2026-12-02-fase4-parte3-cartao.md). Pronto
-e testado: o crate `cartao` (monta o cartão como SVG e o desenha com o `resvg`, sem janela: quadrado 1080 × 1080 ou story
+**Fase 4, parte 3: o cartão para compartilhar (04/12/2026)**, plano em
+[`docs/superpowers/plans/2026-12-02-fase4-parte3-cartao.md`](docs/superpowers/plans/2026-12-02-fase4-parte3-cartao.md): o crate `cartao` (monta o cartão como SVG e o desenha com o `resvg`, sem janela: quadrado 1080 × 1080 ou story
 1080 × 1920, as linhas de 64 px até 20 px para caber, a capa, o título, o artista e o crédito, o fundo na cor média da capa
 escurecida até 4,5:1, e as fontes do Windows de reserva para japonês, coreano e chinês; o exemplo `cargo run -p cartao --example
 amostra -- <pasta>` salva duas amostras com linhas inventadas), `cartao_da_letra.rs` (`Escolha`, até 12 linhas na ordem da letra,
-`nome_do_arquivo`), `Rolagem::prender` e os ícones `compartilhar`, `copiar` e `salvar`. **Falta** a tarefa 3 (o botão
-Compartilhar no módulo e na tela cheia, o modo de escolher as linhas, a barra com Copiar e Salvar, o desenho numa thread) e a
-tarefa 4 (cópia de teste, release, documentos). Até lá, `cartao_da_letra.rs` e `prender` têm um `allow(dead_code)`.
+`nome_do_arquivo`, `capa_do_cartao`), `Rolagem::prender` (a letra parada enquanto escolhe) e, no Player, o botão
+Compartilhar (módulo, topo da tela cheia, aba Letra da faixa) que abre a tela cheia no modo de escolher (`Player.cartao`,
+`compartilhar_letra`, `sair_do_cartao`; Esc, Pronto, fechar a tela cheia ou outra música saem), as linhas como botões
+(`ui/letra_cheia.rs`, `Escolhendo`) e o rodapé (`rodape_do_cartao`: Quadrado/Story, Copiar imagem com
+`ClipboardItem::new_image`, Salvar imagem com `prompt_for_new_path` na pasta Imagens); o desenho numa thread
+(`fazer_cartao`, as fontes num `OnceLock`). `TCCPLAYER_CARTAO_EM=<pasta>` salva sem a janela do Windows. Conferido numa cópia
+muda com uma música e uma letra inventadas: marcar, trocar o formato, salvar o quadrado e o story (imagens vistas: capa, cor,
+quebra, japonês, crédito), Esc e fechar saindo do modo, o rodapé em 700 × 560. Não conferido: colar a imagem copiada em outro
+app, a janela de salvar, uma música sem capa na tela e o modo saindo ao trocar de música.
 
 **F4, Letras 2.0 (22/11/2026)**, em [`docs/f4-letras.md`](docs/f4-letras.md): fontes em cadeia (Better Lyrics, Unison,
 LRCLIB; ordem e liga/desliga em Configurações › Letras; "Preferir palavra por palavra"), TTML convertido em LRC com
@@ -1042,7 +1049,7 @@ acima) e a remodelagem.
 | 1 | Arrumar a casa: CI no GitHub, os consertos pequenos e uma sessão de conferência com o Rafael | Feita em 26/11/2026 (o CI passa; a conferência do Claude achou 2 defeitos, já consertados, [roteiro](docs/conferencia-fase1.md)); falta o que só o Rafael confere |
 | 2 | Modo Escuta preciso + reconhecer (a F7 do v2): SongRec, alinhar ao som ao vivo, etiquetar as locais, compassos que não são 4/4 | Feita: partes 1 a 3 (o modo preciso, achar no computador, reconhecer pelo som) em 27/11/2026, a 4 (dar nome às músicas sem nome) e a 5 (compassos de 3 tempos) em 28/11 |
 | 3 | Mais provedores (a F11 do v2): cache de pedaços, rádio, SoundCloud, rádios ao vivo, podcasts, conta do YouTube Music, a biografia em português (sem perdas e Deezer saíram em 29/11) | Partes 1 a 5 (o cache de pedaços, o rádio, o SoundCloud, as rádios ao vivo e os podcasts por RSS) feitas em 28/11/2026 e a 6 (a conta do YouTube Music, colando os cookies) em 29/11; os podcasts do YouTube Music ficaram |
-| 4 | Letras 3: fontes novas, estilos e bolinha, cartão, editor de sincronia (com o envio ao LRCLIB) | Partes 1 (fontes novas, escolher a fonte, significados do Genius) e 2 (estilos, tamanho e a bolinha na tela cheia) em 02/12/2026; a 3 (o cartão) pela metade em 04/12 |
+| 4 | Letras 3: fontes novas, estilos e bolinha, cartão, editor de sincronia (com o envio ao LRCLIB) | Partes 1 (fontes novas, escolher a fonte, significados do Genius) e 2 (estilos, tamanho e a bolinha na tela cheia) em 02/12/2026; a 3 (o cartão para compartilhar) em 04/12; falta a 4 (o editor de sincronia) |
 | 5 | Som e fila (a F8 do v2): arrastar para reordenar, crossfade no compasso, modo DJ, lixeira, A-B, timer, ReplayGain de álbum, R128, AutoEq | |
 | 6 | Visual: MilkDrop, Canvas e capas animadas, a letra no visual, medidor de flashes | |
 | 7 | Juntos e controle (a F9 do v2): salas, celular, MCP, OBS, Chromecast | |
