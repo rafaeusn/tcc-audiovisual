@@ -881,6 +881,16 @@ Instrument Sans Titulo). Conferido numa cópia muda: a prévia nas Configuraçõ
 cheia no Cartaz com uma letra palavra por palavra (a bolinha passando de palavra em palavra). Não conferido: os outros estilos
 na tela cheia, 60% e 180%, a rodinha e o pulo entre linhas na tela.
 
+**Fase 4, parte 3: o cartão para compartilhar (pela metade, 04/12/2026)**, plano em
+[`docs/superpowers/plans/2026-12-02-fase4-parte3-cartao.md`](docs/superpowers/plans/2026-12-02-fase4-parte3-cartao.md). Pronto
+e testado: o crate `cartao` (monta o cartão como SVG e o desenha com o `resvg`, sem janela: quadrado 1080 × 1080 ou story
+1080 × 1920, as linhas de 64 px até 20 px para caber, a capa, o título, o artista e o crédito, o fundo na cor média da capa
+escurecida até 4,5:1, e as fontes do Windows de reserva para japonês, coreano e chinês; o exemplo `cargo run -p cartao --example
+amostra -- <pasta>` salva duas amostras com linhas inventadas), `cartao_da_letra.rs` (`Escolha`, até 12 linhas na ordem da letra,
+`nome_do_arquivo`), `Rolagem::prender` e os ícones `compartilhar`, `copiar` e `salvar`. **Falta** a tarefa 3 (o botão
+Compartilhar no módulo e na tela cheia, o modo de escolher as linhas, a barra com Copiar e Salvar, o desenho numa thread) e a
+tarefa 4 (cópia de teste, release, documentos). Até lá, `cartao_da_letra.rs` e `prender` têm um `allow(dead_code)`.
+
 **F4, Letras 2.0 (22/11/2026)**, em [`docs/f4-letras.md`](docs/f4-letras.md): fontes em cadeia (Better Lyrics, Unison,
 LRCLIB; ordem e liga/desliga em Configurações › Letras; "Preferir palavra por palavra"), TTML convertido em LRC com
 palavras, o rodapé diz a fonte, o acerto de sincronia guardado por música, tradução pela Unison (5 idiomas, guardada
@@ -1032,7 +1042,7 @@ acima) e a remodelagem.
 | 1 | Arrumar a casa: CI no GitHub, os consertos pequenos e uma sessão de conferência com o Rafael | Feita em 26/11/2026 (o CI passa; a conferência do Claude achou 2 defeitos, já consertados, [roteiro](docs/conferencia-fase1.md)); falta o que só o Rafael confere |
 | 2 | Modo Escuta preciso + reconhecer (a F7 do v2): SongRec, alinhar ao som ao vivo, etiquetar as locais, compassos que não são 4/4 | Feita: partes 1 a 3 (o modo preciso, achar no computador, reconhecer pelo som) em 27/11/2026, a 4 (dar nome às músicas sem nome) e a 5 (compassos de 3 tempos) em 28/11 |
 | 3 | Mais provedores (a F11 do v2): cache de pedaços, rádio, SoundCloud, rádios ao vivo, podcasts, conta do YouTube Music, a biografia em português (sem perdas e Deezer saíram em 29/11) | Partes 1 a 5 (o cache de pedaços, o rádio, o SoundCloud, as rádios ao vivo e os podcasts por RSS) feitas em 28/11/2026 e a 6 (a conta do YouTube Music, colando os cookies) em 29/11; os podcasts do YouTube Music ficaram |
-| 4 | Letras 3: fontes novas, estilos e bolinha, cartão, editor de sincronia (com o envio ao LRCLIB) | Partes 1 (fontes novas, escolher a fonte, significados do Genius) e 2 (estilos, tamanho e a bolinha na tela cheia) em 02/12/2026 |
+| 4 | Letras 3: fontes novas, estilos e bolinha, cartão, editor de sincronia (com o envio ao LRCLIB) | Partes 1 (fontes novas, escolher a fonte, significados do Genius) e 2 (estilos, tamanho e a bolinha na tela cheia) em 02/12/2026; a 3 (o cartão) pela metade em 04/12 |
 | 5 | Som e fila (a F8 do v2): arrastar para reordenar, crossfade no compasso, modo DJ, lixeira, A-B, timer, ReplayGain de álbum, R128, AutoEq | |
 | 6 | Visual: MilkDrop, Canvas e capas animadas, a letra no visual, medidor de flashes | |
 | 7 | Juntos e controle (a F9 do v2): salas, celular, MCP, OBS, Chromecast | |

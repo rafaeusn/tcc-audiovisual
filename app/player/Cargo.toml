@@ -17,6 +17,7 @@ visual.workspace = true
 janela.workspace = true
 historico.workspace = true
 letras.workspace = true
+cartao.workspace = true
 integracao.workspace = true
 modulos.workspace = true
 servicos.workspace = true

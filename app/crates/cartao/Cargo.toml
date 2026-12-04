@@ -1,0 +1,16 @@
+[package]
+name = "cartao"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "O cartão de imagem com um trecho da letra, a capa e o crédito: montado como SVG e desenhado pelo resvg, sem janela."
+
+[dependencies]
+# O mesmo resvg que o GPUI usa para os ícones (já no Cargo.lock): desenha o SVG com as fontes do app e as do sistema.
+resvg = "0.45"
+ttf-parser = "0.25"
+base64 = "0.22"
+
+[lints]
+workspace = true

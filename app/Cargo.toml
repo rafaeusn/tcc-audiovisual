@@ -17,6 +17,7 @@ visual = { path = "crates/visual" }
 janela = { path = "crates/janela" }
 historico = { path = "crates/historico" }
 letras = { path = "crates/letras" }
+cartao = { path = "crates/cartao" }
 integracao = { path = "crates/integracao" }
 modulos = { path = "crates/modulos" }
 servicos = { path = "crates/servicos" }

@@ -12,6 +12,7 @@ mod arranjo;
 mod bolinha;
 mod cadeia;
 mod capas;
+mod cartao_da_letra;
 mod catalogo;
 mod contas;
 mod descanso;
